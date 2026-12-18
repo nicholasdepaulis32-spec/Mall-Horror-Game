@@ -1,0 +1,3373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Murderous Mall — 3D Survival Horror</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js r128 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- Google Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Oswald:wght@500;700&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+
+  <!-- PeerJS for Zero-Config Peer-to-Peer Multiplayer Co-op (Works on tiiny.host!) -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #050608; color: #e5e7eb;
+      font-family: 'Inter', sans-serif;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    .font-display { font-family: 'Oswald', sans-serif; letter-spacing: 0.08em; }
+    .font-mono-tech { font-family: 'Share Tech Mono', monospace; }
+
+    /* CRT / Vignette / Horror overlay */
+    #vignette {
+      pointer-events: none; position: fixed; inset: 0; z-index: 10;
+      background: radial-gradient(circle at center, transparent 42%, rgba(0, 0, 0, 0.72) 100%);
+      transition: background 0.2s ease, opacity 0.2s ease;
+    }
+    #vignette.hidden-on-title { opacity: 0; }
+    #danger-pulse {
+      pointer-events: none; position: fixed; inset: 0; z-index: 11;
+      box-shadow: inset 0 0 120px rgba(220, 38, 38, 0);
+      transition: box-shadow 0.15s ease;
+    }
+    #scanlines {
+      pointer-events: none; position: fixed; inset: 0; z-index: 12; opacity: 0.07;
+      background: repeating-linear-gradient(
+        0deg,
+        rgba(255, 255, 255, 0.15) 0px,
+        rgba(255, 255, 255, 0.15) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+    }
+
+    /* HUD panels */
+    .hud-panel {
+      background: rgba(10, 12, 16, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(6px);
+      border-radius: 6px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.6);
+    }
+
+    /* Crosshair */
+    #crosshair {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+      width: 8px; height: 8px; border-radius: 50%;
+      border: 1.5px solid rgba(255, 255, 255, 0.65);
+      pointer-events: none; z-index: 15;
+    }
+
+    /* Jumpscare flash */
+    #jumpscare {
+      position: fixed; inset: 0; z-index: 60; display: none;
+      background: #000; align-items: center; justify-content: center;
+    }
+    #jumpscare img {
+      width: 100vw; height: 100vh; object-fit: cover;
+      filter: contrast(1.6) saturate(1.4);
+      animation: shakeHard 0.08s infinite;
+    }
+    @keyframes shakeHard {
+      0% { transform: translate(0, 0) scale(1.05); }
+      25% { transform: translate(-18px, 12px) scale(1.12); }
+      50% { transform: translate(15px, -14px) scale(1.08); }
+      75% { transform: translate(-12px, -10px) scale(1.14); }
+      100% { transform: translate(12px, 10px) scale(1.06); }
+    }
+
+    /* Subtle bar transitions */
+    .bar-fill { transition: width 0.2s linear; }
+
+    /* Scary Title Screen Effects */
+    @keyframes titleFlicker {
+      0%, 19%, 21%, 23%, 25%, 54%, 56%, 100% {
+        opacity: 1;
+        text-shadow: 0 0 18px rgba(220, 38, 38, 0.9), 0 0 42px rgba(153, 27, 27, 0.75), 0 4px 12px #000;
+      }
+      20%, 24%, 55% {
+        opacity: 0.45;
+        text-shadow: 0 0 4px rgba(220, 38, 38, 0.35);
+      }
+    }
+    @keyframes bloodPulse {
+      0%, 100% { box-shadow: inset 0 0 120px rgba(127, 29, 29, 0.45), 0 0 40px rgba(0, 0, 0, 0.95); }
+      50% { box-shadow: inset 0 0 180px rgba(185, 28, 28, 0.7), 0 0 60px rgba(153, 27, 27, 0.5); }
+    }
+    @keyframes slowDrift {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-6px); }
+    }
+    #start-screen {
+      background: transparent;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      animation: bloodPulse 4.5s ease-in-out infinite;
+    }
+    .scary-title {
+      animation: titleFlicker 3.2s infinite, slowDrift 5s ease-in-out infinite;
+      letter-spacing: 0.14em;
+    }
+    .scary-panel {
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      backdrop-filter: none;
+    }
+    .blood-drip {
+      position: absolute;
+      top: 0;
+      width: 6px;
+      border-radius: 0 0 999px 999px;
+      background: linear-gradient(180deg, rgba(127, 29, 29, 0.95), rgba(220, 38, 38, 0.8));
+      opacity: 0.75;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Screen Effects -->
+  <div id="vignette" class="hidden-on-title"></div>
+  <div id="danger-pulse"></div>
+  <div id="scanlines"></div>
+  <div id="crosshair" class="hidden"></div>
+
+  <!-- Jumpscare Overlay -->
+  <div id="jumpscare">
+    <img id="jumpscare-img" src="" alt="Jumpscare" />
+  </div>
+
+  <!-- Elevator Fade Transition Overlay -->
+  <div id="fade-overlay" class="fixed inset-0 z-30 bg-black pointer-events-none opacity-0 transition-opacity duration-300"></div>
+
+  <!-- Interactive Breaker / Circuit Puzzle Modal -->
+  <div id="puzzle-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+    <div class="hud-panel max-w-md w-full p-6 border-orange-500/60 text-center">
+      <div id="puzzle-subtitle" class="font-display text-xs tracking-[0.25em] text-orange-400 uppercase mb-1">BREAKER TERMINAL</div>
+      <h3 id="puzzle-title" class="font-display text-2xl text-white tracking-wider mb-2">CONNECT THE WIRES</h3>
+      <p id="puzzle-desc" class="text-xs text-gray-300 mb-4">Click matching wire ends on the left and right to bypass the timer.</p>
+      <div id="puzzle-body" class="bg-black/60 border border-white/15 rounded-lg p-4 mb-4 min-h-[200px] flex flex-col justify-center gap-3"></div>
+      <button id="puzzle-close-btn" type="button" class="px-5 py-2 rounded bg-white/10 hover:bg-white/20 text-xs font-display tracking-widest uppercase text-gray-200 cursor-pointer transition">Cancel (ESC)</button>
+    </div>
+  </div>
+
+  <!-- Active HUD -->
+  <div id="hud" class="fixed inset-0 z-20 pointer-events-none hidden p-4 md:p-6">
+    
+    <!-- Top Right: Countdown / Mode Timer -->
+    <div class="hud-panel fixed top-4 right-4 md:right-6 px-4 py-2.5 text-right min-w-[175px]">
+      <div id="mode-label" class="font-display text-[11px] md:text-xs text-red-400 font-bold tracking-widest uppercase">NIGHT 1 / 5</div>
+      <div id="timer-label" class="font-display text-[10px] text-gray-400 tracking-widest uppercase mt-0.5">SURVIVE UNTIL DAWN</div>
+      <div id="timer-display" class="font-mono-tech text-3xl md:text-4xl text-white font-bold leading-none mt-1">02:00</div>
+      <div id="key-status" class="hidden font-display text-[10px] tracking-wider uppercase mt-1 flex items-center justify-end gap-1.5">
+        <span id="key-dot" class="inline-block w-2.5 h-2.5 rounded-full border border-white/50"></span>
+        <span id="key-status-text">RED KEY: MISSING</span>
+      </div>
+      <div id="objective-text" class="hidden font-display text-[11px] text-green-400 tracking-wider uppercase mt-1 animate-pulse">ESCAPE: FIND THE EXIT!</div>
+    </div>
+
+    <!-- Top Left: Mini Controls & Flashlight Status -->
+    <div class="hud-panel fixed top-4 left-4 md:left-6 px-3.5 py-2 text-[11px] text-gray-300 hidden sm:flex flex-col gap-1">
+      <div class="flex items-center gap-2">
+        <span class="px-1.5 py-0.5 rounded bg-white/15 text-white font-mono-tech">F</span>
+        <span id="flashlight-status" class="text-gray-400 font-semibold">FLASHLIGHT: OFF</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="px-1.5 py-0.5 rounded bg-white/15 text-white font-mono-tech">C</span>
+        <span id="crouch-status" class="text-gray-400 font-semibold">STANDING</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="px-1.5 py-0.5 rounded bg-white/15 text-white font-mono-tech">SPACE</span>
+        <span>Jump / Vault Window</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="px-1.5 py-0.5 rounded bg-white/15 text-white font-mono-tech">ESC</span>
+        <span>Pause / Upload Photo</span>
+      </div>
+    </div>
+
+    <!-- Interaction Prompt (Center Bottom) -->
+    <div id="interact-prompt" class="fixed left-1/2 -translate-x-1/2 bottom-36 md:bottom-28 hud-panel px-4 py-2 hidden items-center gap-2.5 border-amber-400/70">
+      <span class="px-2 py-0.5 rounded bg-amber-400 text-black font-bold font-mono-tech text-sm">E</span>
+      <span id="interact-text" class="font-display text-sm md:text-base text-amber-100 tracking-wider uppercase">Collect Supplies</span>
+    </div>
+
+    <!-- Bottom Left: Hunger / Thirst / Health -->
+    <div class="hud-panel fixed bottom-4 left-4 md:bottom-6 md:left-6 p-3.5 w-60 md:w-72 flex flex-col gap-2.5">
+      <div>
+        <div class="flex justify-between text-[11px] font-display tracking-wider mb-1">
+          <span class="text-amber-300 flex items-center gap-1.5">🥫 HUNGER</span>
+          <span id="hunger-val" class="font-mono-tech text-white">100%</span>
+        </div>
+        <div class="w-full h-2.5 bg-black/70 rounded overflow-hidden border border-white/15">
+          <div id="hunger-bar" class="bar-fill h-full bg-gradient-to-r from-amber-600 to-amber-400" style="width:100%"></div>
+        </div>
+      </div>
+      <div>
+        <div class="flex justify-between text-[11px] font-display tracking-wider mb-1">
+          <span class="text-sky-300 flex items-center gap-1.5">💧 THIRST</span>
+          <span id="thirst-val" class="font-mono-tech text-white">100%</span>
+        </div>
+        <div class="w-full h-2.5 bg-black/70 rounded overflow-hidden border border-white/15">
+          <div id="thirst-bar" class="bar-fill h-full bg-gradient-to-r from-sky-600 to-cyan-400" style="width:100%"></div>
+        </div>
+      </div>
+      <div>
+        <div class="flex justify-between text-[11px] font-display tracking-wider mb-1">
+          <span class="text-red-400 flex items-center gap-1.5">♥ HEALTH</span>
+          <span id="health-val" class="font-mono-tech text-white">100%</span>
+        </div>
+        <div class="w-full h-3 bg-black/70 rounded overflow-hidden border border-white/15">
+          <div id="health-bar" class="bar-fill h-full bg-gradient-to-r from-red-700 to-red-400" style="width:100%"></div>
+        </div>
+      </div>
+      <div id="critical-warning" class="hidden text-center text-[11px] font-display font-bold tracking-widest text-red-400 animate-pulse pt-0.5">
+        CRITICAL HUNGER!
+      </div>
+    </div>
+
+    <!-- Bottom Right: Stamina & Battery -->
+    <div class="hud-panel fixed bottom-4 right-4 md:bottom-6 md:right-6 p-3.5 w-60 md:w-72 flex flex-col gap-3">
+      <div>
+        <div class="flex justify-between text-[11px] font-display tracking-wider mb-1">
+          <span class="text-lime-300">STAMINA</span>
+          <span id="stamina-val" class="font-mono-tech text-white">100%</span>
+        </div>
+        <div class="w-full h-2.5 bg-black/70 rounded overflow-hidden border border-white/15">
+          <div id="stamina-bar" class="bar-fill h-full bg-gradient-to-r from-lime-600 to-lime-400" style="width:100%"></div>
+        </div>
+      </div>
+      <div>
+        <div class="flex justify-between text-[11px] font-display tracking-wider mb-1">
+          <span class="text-yellow-300">🔦 BATTERY</span>
+          <span id="battery-val" class="font-mono-tech text-white">100%</span>
+        </div>
+        <div class="w-full h-2 bg-black/70 rounded overflow-hidden border border-white/15">
+          <div id="battery-bar" class="bar-fill h-full bg-gradient-to-r from-yellow-600 to-yellow-300" style="width:100%"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Roblox-Style Bottom-Center Hotbar -->
+    <div id="hotbar" class="fixed bottom-4 md:bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-2 z-30 pointer-events-auto">
+      <button id="slot-food" type="button" class="hotbar-slot w-16 h-16 md:w-[70px] md:h-[70px] hud-panel flex flex-col items-center justify-center relative border-2 border-white/25 hover:border-white/60 transition cursor-pointer">
+        <span class="absolute top-1 left-1.5 text-[10px] font-mono-tech text-gray-300 font-bold">1</span>
+        <span class="text-2xl leading-none">🥫</span>
+        <span id="inv-food" class="font-mono-tech text-xs text-amber-300 font-bold mt-0.5">0</span>
+      </button>
+      <button id="slot-water" type="button" class="hotbar-slot w-16 h-16 md:w-[70px] md:h-[70px] hud-panel flex flex-col items-center justify-center relative border-2 border-white/25 hover:border-white/60 transition cursor-pointer">
+        <span class="absolute top-1 left-1.5 text-[10px] font-mono-tech text-gray-300 font-bold">2</span>
+        <span class="text-2xl leading-none">💧</span>
+        <span id="inv-water" class="font-mono-tech text-xs text-sky-300 font-bold mt-0.5">0</span>
+      </button>
+      <button id="slot-battery" type="button" class="hotbar-slot w-16 h-16 md:w-[70px] md:h-[70px] hud-panel flex flex-col items-center justify-center relative border-2 border-white/25 hover:border-white/60 transition cursor-pointer">
+        <span class="absolute top-1 left-1.5 text-[10px] font-mono-tech text-gray-300 font-bold">3</span>
+        <span class="text-2xl leading-none">🔋</span>
+        <span id="inv-battery" class="font-mono-tech text-xs text-yellow-300 font-bold mt-0.5">0</span>
+      </button>
+    </div>
+
+    <!-- Floating toast message -->
+    <div id="toast" class="fixed top-20 left-1/2 -translate-x-1/2 hud-panel px-4 py-1.5 text-xs font-mono-tech text-white opacity-0 transition-opacity duration-300"></div>
+  </div>
+
+  <!-- Start Screen -->
+  <div id="start-screen" class="fixed inset-0 z-40 flex items-center justify-center p-3 md:p-4 overflow-hidden">
+    <!-- Subtle blood-drip accents at the top of the viewport -->
+    <div class="blood-drip h-14 left-[12%]"></div>
+    <div class="blood-drip h-24 left-[28%] w-2"></div>
+    <div class="blood-drip h-10 right-[30%]"></div>
+    <div class="blood-drip h-28 right-[14%] w-2.5"></div>
+
+    <div class="scary-panel relative w-full h-full flex flex-col items-center justify-center max-w-4xl mx-auto px-4 py-2 text-center gap-2.5">
+      <div class="font-display text-[10px] tracking-[0.35em] text-red-500 uppercase animate-pulse">⚠ After Hours • Stay Quiet ⚠</div>
+      <h1 class="scary-title font-display text-4xl sm:text-5xl md:text-6xl font-bold text-red-500 uppercase leading-none">
+        THE MURDEROUS <span class="text-white">MALL</span>
+      </h1>
+      <p class="text-xs md:text-sm text-gray-200 max-w-2xl leading-snug drop-shadow">
+        Trapped inside <span class="text-white font-semibold">The Murderous Mall</span> with the <span class="text-red-400 font-semibold">Mutated Mall Employee</span>. Scavenge <span class="text-amber-300 font-semibold">Food</span>, <span class="text-sky-300 font-semibold">Water</span>, and <span class="text-yellow-300 font-semibold">Batteries</span> before the lights cut out. He hunts by <span class="text-red-500 font-bold uppercase">sound</span>.
+      </p>
+
+      <!-- Game Mode Selector -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-2xl">
+        <button id="mode-survival-btn" class="mode-btn p-2.5 rounded-lg border-2 border-red-500 bg-transparent text-left transition cursor-pointer">
+          <div class="font-display text-xs text-white tracking-widest uppercase">Survival Mode</div>
+          <div id="survival-mode-desc" class="text-[10px] text-gray-300 mt-0.5">Survive 5 escalating nights & escape through the Emergency Exit.</div>
+        </button>
+        <button id="mode-endless-btn" class="mode-btn p-2.5 rounded-lg border-2 border-white/15 bg-transparent hover:border-white/35 text-left transition cursor-pointer">
+          <div class="font-display text-xs text-white tracking-widest uppercase">Endless Mode</div>
+          <div class="text-[10px] text-gray-300 mt-0.5">No exit. Loot respawns. Best: <span id="menu-best-time" class="font-mono-tech text-amber-300">00:00</span></div>
+        </button>
+      </div>
+
+      <!-- Nights Per Session Selector (1 to 15 Nights) -->
+      <div class="w-full max-w-2xl flex items-center justify-between gap-3 px-3 py-1.5 rounded border border-white/15 bg-transparent">
+        <label for="nights-slider" class="font-display text-[10px] tracking-[0.22em] text-red-400 uppercase whitespace-nowrap">
+          Session Length: <span id="nights-count-label" class="text-white font-mono-tech text-xs">5</span> <span id="nights-word-label">Nights</span>
+        </label>
+        <input id="nights-slider" type="range" min="1" max="15" value="5" class="flex-1 accent-red-500 cursor-pointer" />
+      </div>
+
+      <!-- Difficulty Selector (4 Settings) -->
+      <div class="w-full max-w-2xl">
+        <div class="font-display text-[10px] tracking-[0.25em] text-gray-400 uppercase mb-1">Monster Speed Difficulty</div>
+        <div class="grid grid-cols-4 gap-2">
+          <button data-diff="easy" class="diff-btn py-1.5 px-1 rounded border border-white/15 bg-transparent text-xs font-display tracking-wider text-green-300 cursor-pointer transition">EASY</button>
+          <button data-diff="medium" class="diff-btn py-1.5 px-1 rounded border-2 border-amber-400 bg-transparent text-xs font-display tracking-wider text-amber-300 cursor-pointer transition">MEDIUM</button>
+          <button data-diff="hard" class="diff-btn py-1.5 px-1 rounded border border-white/15 bg-transparent text-xs font-display tracking-wider text-orange-400 cursor-pointer transition">HARD</button>
+          <button data-diff="nightmare" class="diff-btn py-1.5 px-1 rounded border border-white/15 bg-transparent text-xs font-display tracking-wider text-red-500 cursor-pointer transition">NIGHTMARE</button>
+        </div>
+      </div>
+
+      <!-- Controls Grid -->
+      <div class="grid grid-cols-4 gap-1.5 text-[11px] text-gray-300 w-full max-w-2xl text-left">
+        <div class="bg-transparent px-2 py-1 rounded border border-white/15"><span class="text-white font-mono-tech">WASD</span> Move</div>
+        <div class="bg-transparent px-2 py-1 rounded border border-white/15"><span class="text-white font-mono-tech">SHIFT</span> Sprint</div>
+        <div class="bg-transparent px-2 py-1 rounded border border-white/15"><span class="text-white font-mono-tech">C</span> Crouch</div>
+        <div class="bg-transparent px-2 py-1 rounded border border-white/15"><span class="text-white font-mono-tech">SPACE</span> Jump/Vault</div>
+        <div class="bg-transparent px-2 py-1 rounded border border-white/15"><span class="text-white font-mono-tech">E</span> Interact</div>
+        <div class="bg-transparent px-2 py-1 rounded border border-white/15"><span class="text-white font-mono-tech">F</span> Flashlight</div>
+        <div class="bg-transparent px-2 py-1 rounded border border-white/15"><span class="text-white font-mono-tech">1-3</span> Hotbar</div>
+        <div class="bg-transparent px-2 py-1 rounded border border-white/15"><span class="text-white font-mono-tech">CLICK</span> Use Item</div>
+      </div>
+
+      <!-- Multiplayer Co-op Room Input -->
+      <div class="bg-transparent border border-white/15 rounded-lg p-2.5 w-full max-w-2xl text-left">
+        <div class="font-display text-[10px] tracking-[0.25em] text-sky-400 uppercase mb-1">Multiplayer Co-op (Up to 4 Players)</div>
+        <div class="flex gap-2">
+          <input id="room-code-input" type="text" placeholder="Room code (e.g. MALL1)" maxlength="10"
+            class="flex-1 bg-transparent border border-white/25 rounded px-3 py-1 text-xs font-mono-tech text-white uppercase focus:outline-none focus:border-sky-400" />
+          <button id="join-coop-btn" type="button"
+            class="px-3 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-xs font-display tracking-wider uppercase cursor-pointer transition">
+            Join / Host
+          </button>
+        </div>
+        <div id="coop-status" class="text-[10px] font-mono-tech text-gray-400 mt-0.5">Solo mode (enter a code to play with friends)</div>
+      </div>
+
+      <button id="start-btn" class="w-full max-w-md py-3 rounded-md bg-gradient-to-r from-red-900 via-red-700 to-red-900 hover:from-red-700 hover:to-red-600 border border-red-500/60 text-white font-display text-lg tracking-[0.2em] uppercase shadow-lg shadow-red-950/80 transition cursor-pointer">
+        Enter The Murderous Mall
+      </button>
+    </div>
+  </div>
+
+  <!-- Night Intermission Screen -->
+  <div id="intermission-screen" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/85 backdrop-blur-md p-4">
+    <div class="hud-panel max-w-md w-full p-8 text-center border-green-500/40">
+      <div class="font-display text-xs tracking-[0.3em] uppercase mb-2 text-green-400">The Murderous Mall • Dawn Breaks</div>
+      <h2 id="intermission-title" class="font-display text-4xl font-bold text-white tracking-wider mb-3">NIGHT 1 SURVIVED</h2>
+      <p id="intermission-desc" class="text-sm text-gray-300 mb-6">You made it to morning. Rest up — tomorrow night the Mutated Mall Employee hunts faster.</p>
+      <div class="bg-black/50 border border-white/10 rounded p-3 mb-6 font-mono-tech text-xs text-gray-300 flex justify-around">
+        <div>HEALTH: <span id="inter-health" class="text-red-400">100%</span></div>
+        <div>ITEMS: <span id="inter-items" class="text-amber-300">0</span></div>
+      </div>
+      <button id="next-night-btn" class="w-full py-3 rounded bg-green-600 hover:bg-green-500 text-white font-display text-lg tracking-widest uppercase cursor-pointer transition">
+        Start Next Night
+      </button>
+    </div>
+  </div>
+
+  <!-- Pause Menu -->
+  <div id="pause-screen" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+    <div class="hud-panel max-w-md w-full p-6 text-center">
+      <div class="font-display text-[11px] tracking-[0.3em] text-red-400 uppercase mb-1">The Murderous Mall</div>
+      <h2 class="font-display text-3xl text-white tracking-widest mb-2">PAUSED</h2>
+      <p class="text-xs text-gray-400 mb-5">Take a breath. You can also swap the jumpscare photo below.</p>
+      <div class="bg-white/5 border border-white/15 rounded-lg p-3 mb-5 flex items-center justify-center gap-3">
+        <label class="inline-flex items-center gap-2 px-4 py-2 rounded bg-red-600/80 hover:bg-red-500 text-white text-xs font-semibold cursor-pointer transition">
+          Upload Jumpscare Photo
+          <input type="file" accept="image/*" class="hidden chaser-file-input" />
+        </label>
+      </div>
+      <div class="flex flex-col gap-2.5">
+        <button id="resume-btn" class="w-full py-2.5 rounded bg-green-600 hover:bg-green-500 text-white font-display tracking-widest uppercase cursor-pointer transition">Resume</button>
+        <button id="pause-restart-btn" class="w-full py-2.5 rounded bg-white/10 hover:bg-white/20 text-white font-display tracking-widest uppercase cursor-pointer transition">Restart Night</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over / Victory Screen -->
+  <div id="end-screen" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/85 backdrop-blur-md p-4">
+    <div class="hud-panel max-w-md w-full p-8 text-center">
+      <div id="end-subtitle" class="font-display text-xs tracking-[0.3em] uppercase mb-2 text-red-400">Caught in the dark</div>
+      <h2 id="end-title" class="font-display text-4xl font-bold text-white tracking-wider mb-3">GAME OVER</h2>
+      <p id="end-desc" class="text-sm text-gray-300 mb-6">The Mutated Mall Employee found you in the dark.</p>
+      <div class="bg-black/50 border border-white/10 rounded p-3 mb-6 font-mono-tech text-xs text-gray-300 flex justify-around">
+        <div>TIME: <span id="end-time" class="text-white">00:00</span></div>
+        <div id="end-best-wrap" class="hidden">BEST: <span id="end-best" class="text-green-400">00:00</span></div>
+        <div>COLLECTED: <span id="end-items" class="text-amber-300">0</span></div>
+      </div>
+      <button id="restart-btn" class="w-full py-3 rounded bg-red-600 hover:bg-red-500 text-white font-display text-lg tracking-widest uppercase cursor-pointer transition">
+        Try Again
+      </button>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    //  THE MALL SERPENT — Final Copy (Featuring the Mutated Mall Employee)
+    // =========================================================================
+
+    // --- DOM References ---
+    const hud = document.getElementById('hud');
+    const crosshair = document.getElementById('crosshair');
+    const startScreen = document.getElementById('start-screen');
+    const intermissionScreen = document.getElementById('intermission-screen');
+    const pauseScreen = document.getElementById('pause-screen');
+    const endScreen = document.getElementById('end-screen');
+    const jumpscareDiv = document.getElementById('jumpscare');
+    const jumpscareImg = document.getElementById('jumpscare-img');
+
+    const modeLabel = document.getElementById('mode-label');
+    const timerLabel = document.getElementById('timer-label');
+    const timerDisplay = document.getElementById('timer-display');
+    const objectiveText = document.getElementById('objective-text');
+    const menuBestTimeEl = document.getElementById('menu-best-time');
+    const dangerPulse = document.getElementById('danger-pulse');
+
+    const hungerBar = document.getElementById('hunger-bar');
+    const hungerVal = document.getElementById('hunger-val');
+    const thirstBar = document.getElementById('thirst-bar');
+    const thirstVal = document.getElementById('thirst-val');
+    const healthBar = document.getElementById('health-bar');
+    const healthVal = document.getElementById('health-val');
+    const staminaBar = document.getElementById('stamina-bar');
+    const staminaVal = document.getElementById('stamina-val');
+    const batteryBar = document.getElementById('battery-bar');
+    const batteryVal = document.getElementById('battery-val');
+
+    const invFoodEl = document.getElementById('inv-food');
+    const invWaterEl = document.getElementById('inv-water');
+    const invBatteryEl = document.getElementById('inv-battery');
+    const flashlightStatusEl = document.getElementById('flashlight-status');
+    const crouchStatusEl = document.getElementById('crouch-status');
+    const fadeOverlay = document.getElementById('fade-overlay');
+    const toastEl = document.getElementById('toast');
+    const interactPrompt = document.getElementById('interact-prompt');
+    const interactText = document.getElementById('interact-text');
+    const criticalWarning = document.getElementById('critical-warning');
+
+    // --- Game Config ---
+    const DAY_DURATION = 30;    // 30s daytime scavenging (lights ON, safe)
+    const NIGHT_DURATION = 60;  // 60s nighttime survival (lights OFF)
+    let TOTAL_NIGHTS = 5;       // Configurable from 1 to 15 nights
+    let isDayTime = true;
+    let dayCount = 1;
+    const FLOOR_HEIGHT = 10.5;
+    const FLOOR_COUNT = 3;
+    const DIFFICULTY_SPEEDS = {
+      easy: { label: 'EASY', speedMult: 0.65, dashMult: 0.7 },
+      medium: { label: 'MEDIUM', speedMult: 1.0, dashMult: 1.0 },
+      hard: { label: 'HARD', speedMult: 1.38, dashMult: 1.3 },
+      nightmare: { label: 'NIGHTMARE', speedMult: 1.8, dashMult: 1.65 }
+    };
+
+    let difficulty = 'medium';
+    let gameMode = 'survival'; // 'survival' | 'endless'
+    let currentNight = 1;
+    let exitUnlocked = false;
+    let exitDoor = null;
+    const KEY_COLORS = [
+      { name: 'RED', hex: 0xef4444, css: '#ef4444' },
+      { name: 'ORANGE', hex: 0xf97316, css: '#f97316' },
+      { name: 'YELLOW', hex: 0xfacc15, css: '#facc15' },
+      { name: 'GREEN', hex: 0x22c55e, css: '#22c55e' },
+      { name: 'TURQUOISE', hex: 0x14b8a6, css: '#14b8a6' },
+      { name: 'BLUE', hex: 0x3b82f6, css: '#3b82f6' },
+      { name: 'INDIGO', hex: 0x6366f1, css: '#6366f1' },
+      { name: 'PURPLE', hex: 0xa855f7, css: '#a855f7' },
+      { name: 'MAGENTA', hex: 0xd946ef, css: '#d946ef' },
+      { name: 'PINK', hex: 0xec4899, css: '#ec4899' },
+      { name: 'WHITE', hex: 0xf8fafc, css: '#f8fafc' },
+      { name: 'GRAY', hex: 0x9ca3af, css: '#9ca3af' },
+      { name: 'BLACK', hex: 0x18181b, css: '#27272a' },
+      { name: 'BROWN', hex: 0x92400e, css: '#92400e' },
+      { name: 'GOLD', hex: 0xeab308, css: '#eab308' }
+    ];
+    let nightKey = null;
+    let keysCollected = 0;
+    let hasCurrentKey = false;
+    let state = 'start'; // 'start' | 'playing' | 'intermission' | 'paused' | 'ended'
+    let timeRemaining = NIGHT_DURATION;
+    let endlessTime = 0;
+    let bestEndlessTime = 0;
+    let lastLootRespawn = 0;
+    let itemsCollectedCount = 0;
+    const keys = {};
+
+    let elevators = [];
+    let escalators = [];
+    let escalatorRamps = [];
+    let secretDoors = [];
+    let puzzles = [];
+    let vents = [];
+    let lootSpots = [];
+    let colliders = [];
+    let lootItems = [];
+    let doors = [];
+    let brokenWindows = [];
+    let overheadLights = [];
+    let hungerDamageTimer = 0;
+    let thirstDamageTimer = 0;
+    let remotePlayers = {};
+    let mpBroadcastTimer = 0;
+    let mpRoomCode = '';
+    let mpUserId = '';
+    let mpPeer = null;
+    let mpIsHost = false;
+    let mpHostConn = null;
+    let mpConnections = {}; // host only: peerId -> DataConnection
+    let mpPeerStates = {};  // peerId -> latest player state
+    let mpConnected = false;
+    let pickupAnimTimer = 0;
+    let isElevatorBusy = false;
+    let titleFloor = 0;
+    let titleCamAngle = 0;
+
+    // Mutated Mall Employee AI state variables
+    const serpentVel = new THREE.Vector3();
+    const serpentTarget = new THREE.Vector3();
+    let lastHeardPos = null;
+    let investigateTimer = 0;
+    let patrolTimer = 0;
+    let hitCooldown = 0;
+    let dashTimer = 4.0;
+    let dashBurstTime = 0;
+    let lastFootstep = 0;
+    let lastHeartbeat = 0;
+
+    function formatTime(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const m = String(Math.floor(s / 60)).padStart(2, '0');
+      const r = String(s % 60).padStart(2, '0');
+      return `${m}:${r}`;
+    }
+    menuBestTimeEl.textContent = formatTime(bestEndlessTime);
+
+    const player = {
+      pos: new THREE.Vector3(0, 1.7, 14),
+      floor: 0,
+      height: 1.7,
+      crouchHeight: 1.05,
+      currentHeight: 1.7,
+      jumpOffset: 0,
+      velY: 0,
+      onGround: true,
+      radius: 0.45,
+      yaw: 0,
+      pitch: 0,
+      walkSpeed: 4.8,
+      sprintSpeed: 8.2,
+      crouchSpeed: 2.35,
+      crouching: false,
+      hunger: 100,
+      thirst: 100,
+      health: 100,
+      stamina: 100,
+      battery: 100,
+      flashlightOn: false,
+      inv: { food: 0, water: 0, battery: 0 },
+      foodQueue: [],
+      waterQueue: [],
+      selectedSlot: 0,
+      bobTimer: 0
+    };
+
+    // --- Web Audio API Synthesizer ---
+    let audioCtx = null;
+    function initAudio() {
+      if (!audioCtx) {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (AudioContext) audioCtx = new AudioContext();
+      }
+    }
+
+    function playClickSound(on) {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(on ? 950 : 620, now);
+      osc.frequency.exponentialRampToValueAtTime(220, now + 0.04);
+      g.gain.setValueAtTime(0.08, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+      osc.connect(g);
+      g.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.05);
+    }
+
+    function playPickupSound() {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(520, now);
+      osc.frequency.setValueAtTime(780, now + 0.07);
+      g.gain.setValueAtTime(0.1, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      osc.connect(g);
+      g.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    }
+
+    function playExitUnlockSound() {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      [440, 554, 659, 880].forEach((freq, i) => {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + i * 0.14);
+        g.gain.setValueAtTime(0.16, now + i * 0.14);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.14 + 0.45);
+        osc.connect(g);
+        g.connect(audioCtx.destination);
+        osc.start(now + i * 0.14);
+        osc.stop(now + i * 0.14 + 0.46);
+      });
+    }
+
+    function playJumpscareSound() {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      for (let i = 0; i < 3; i++) {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(180 + i * 240, now);
+        osc.frequency.exponentialRampToValueAtTime(55 + i * 90, now + 0.7);
+        g.gain.setValueAtTime(0.2, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+        osc.connect(g);
+        g.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.76);
+      }
+    }
+
+    function playFootstep(isSprinting) {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(isSprinting ? 110 : 85, now);
+      osc.frequency.exponentialRampToValueAtTime(35, now + 0.06);
+      g.gain.setValueAtTime(isSprinting ? 0.06 : 0.035, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      osc.connect(g);
+      g.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+    }
+
+    function playHeartbeat(fear) {
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(58, now);
+      osc.frequency.exponentialRampToValueAtTime(34, now + 0.14);
+      g.gain.setValueAtTime(0.08 + fear * 0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.connect(g);
+      g.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + 0.2);
+    }
+
+    // --- Procedural Canvas Textures ---
+    function createTileTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      const size = 64;
+      for (let y = 0; y < 8; y++) {
+        for (let x = 0; x < 8; x++) {
+          const isAlt = (x + y) % 2 === 0;
+          ctx.fillStyle = isAlt ? '#2c3038' : '#1b1e24';
+          ctx.fillRect(x * size, y * size, size, size);
+          ctx.fillStyle = 'rgba(0,0,0,0.18)';
+          for (let i = 0; i < 8; i++) {
+            ctx.fillRect(x * size + Math.random() * size, y * size + Math.random() * size, 3, 3);
+          }
+          ctx.strokeStyle = '#0d0f12';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x * size, y * size, size, size);
+        }
+      }
+      ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 6; i++) {
+        ctx.beginPath();
+        let px = Math.random() * 512, py = Math.random() * 512;
+        ctx.moveTo(px, py);
+        for (let j = 0; j < 4; j++) {
+          px += (Math.random() - 0.5) * 60;
+          py += (Math.random() - 0.5) * 60;
+          ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(12, 18);
+      return tex;
+    }
+
+    function createConcreteTexture() {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 256;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#363940';
+      ctx.fillRect(0, 0, 256, 256);
+      for (let i = 0; i < 1800; i++) {
+        const v = 35 + Math.floor(Math.random() * 35);
+        ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+        ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(2, 2);
+      return tex;
+    }
+
+    // Distinct floor-specific procedural textures for richer realism
+    function createFloorTexture(theme) {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 512;
+      const ctx = c.getContext('2d');
+      if (theme === 0) {
+        // Floor 1: Polished marble terrazzo
+        ctx.fillStyle = '#2d3138';
+        ctx.fillRect(0, 0, 512, 512);
+        for (let i = 0; i < 900; i++) {
+          ctx.fillStyle = Math.random() > 0.5 ? 'rgba(200,210,225,0.12)' : 'rgba(20,22,28,0.28)';
+          ctx.fillRect(Math.random() * 512, Math.random() * 512, 2 + Math.random() * 5, 2 + Math.random() * 4);
+        }
+        ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+        ctx.lineWidth = 2;
+        for (let g = 0; g <= 512; g += 128) {
+          ctx.beginPath(); ctx.moveTo(g, 0); ctx.lineTo(g, 512); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(0, g); ctx.lineTo(512, g); ctx.stroke();
+        }
+      } else if (theme === 1) {
+        // Floor 2: Warm diner wood planks
+        ctx.fillStyle = '#3b2c20';
+        ctx.fillRect(0, 0, 512, 512);
+        for (let y = 0; y < 512; y += 32) {
+          ctx.fillStyle = (y / 32) % 2 === 0 ? 'rgba(72,48,32,0.7)' : 'rgba(46,31,20,0.7)';
+          ctx.fillRect(0, y, 512, 30);
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.fillRect(0, y + 30, 512, 2);
+        }
+      } else {
+        // Floor 3: Dark industrial tech carpet/grid
+        ctx.fillStyle = '#181c24';
+        ctx.fillRect(0, 0, 512, 512);
+        for (let y = 0; y < 512; y += 64) {
+          for (let x = 0; x < 512; x += 64) {
+            ctx.fillStyle = ((x + y) / 64) % 2 === 0 ? '#1b202a' : '#141820';
+            ctx.fillRect(x, y, 64, 64);
+            ctx.strokeStyle = 'rgba(56,189,248,0.08)';
+            ctx.strokeRect(x + 1, y + 1, 62, 62);
+          }
+        }
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(14, 20);
+      return tex;
+    }
+
+    function createSignTexture(title, sub, bgHex, textHex) {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 128;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, 512, 128);
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(8, 8, 496, 112);
+
+      ctx.fillStyle = textHex;
+      ctx.font = 'bold 50px Oswald, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(title, 256, 52);
+
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      ctx.font = '600 22px Inter, sans-serif';
+      ctx.fillText(sub, 256, 94);
+
+      return new THREE.CanvasTexture(c);
+    }
+
+    // --- Three.js Scene Setup ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x020305);
+    scene.fog = new THREE.FogExp2(0x020305, 0.052);
+
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 180);
+    scene.add(camera);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+    renderer.shadowMap.enabled = false;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.92;
+    document.body.appendChild(renderer.domElement);
+
+    // Dark ambient lighting so the flashlight is essential
+    const hemiLight = new THREE.HemisphereLight(0x94a3b8, 0x1e293b, 0.85);
+    scene.add(hemiLight);
+    const ambientLight = new THREE.AmbientLight(0x475569, 0.55);
+    scene.add(ambientLight);
+    const flashlight = new THREE.SpotLight(0xfff5dc, 4.4, 38, Math.PI / 5.0, 0.4, 1.25);
+    flashlight.position.set(0.25, -0.2, 0);
+    flashlight.visible = false;
+    const flashlightTarget = new THREE.Object3D();
+    flashlightTarget.position.set(0, -0.1, -10);
+    camera.add(flashlight);
+    camera.add(flashlightTarget);
+    flashlight.target = flashlightTarget;
+
+    // 3D First-Person Flashlight Body & Glowing Cyan Smartwatch (attached to camera)
+    const viewRig = new THREE.Group();
+    const flBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.036, 0.032, 0.24, 12),
+      new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.35, metalness: 0.85 })
+    );
+    flBody.rotation.x = Math.PI / 2;
+    flBody.position.set(0.28, -0.24, -0.44);
+    const flHead = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.052, 0.036, 0.08, 12),
+      new THREE.MeshStandardMaterial({ color: 0x27272a, roughness: 0.3, metalness: 0.9 })
+    );
+    flHead.rotation.x = Math.PI / 2;
+    flHead.position.set(0.28, -0.24, -0.56);
+    const flLens = new THREE.Mesh(
+      new THREE.CircleGeometry(0.044, 12),
+      new THREE.MeshBasicMaterial({ color: 0xfff8dc })
+    );
+    flLens.position.set(0.28, -0.24, -0.602);
+    flLens.rotation.y = Math.PI;
+    flLens.visible = false;
+
+    const handMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.11, 0.09, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0x9c7258, roughness: 0.78 })
+    );
+    handMesh.position.set(0.32, -0.28, -0.34);
+
+    const watchBand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.13, 0.105, 0.055),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.6 })
+    );
+    watchBand.position.set(0.32, -0.275, -0.28);
+    const watchFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.095, 0.075),
+      new THREE.MeshBasicMaterial({ color: 0x67e8f9 })
+    );
+    watchFace.position.set(0.32, -0.22, -0.27);
+    watchFace.rotation.x = -Math.PI / 2.2;
+    const watchGlow = new THREE.PointLight(0x22d3ee, 0.65, 1.4);
+    watchGlow.position.set(0.32, -0.2, -0.28);
+
+    viewRig.add(flBody, flHead, flLens, handMesh, watchBand, watchFace, watchGlow);
+    viewRig.visible = false;
+    camera.add(viewRig);
+
+    const concreteMat = new THREE.MeshStandardMaterial({ map: createConcreteTexture(), roughness: 0.78, metalness: 0.12 });
+    const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x1e2229, roughness: 0.35, metalness: 0.8 });
+
+    function addSolidBox(w, h, d, x, y, z, mat) {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.set(x, y, z);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      const floor = Math.max(0, Math.min(FLOOR_COUNT - 1, Math.floor((y - h / 2 + 0.5) / FLOOR_HEIGHT)));
+      colliders.push({
+        minX: x - w / 2, maxX: x + w / 2,
+        minZ: z - d / 2, maxZ: z + d / 2,
+        floor
+      });
+      return mesh;
+    }
+
+    // --- Build Colossal Endless-Feel 3-Floor Mall (140 x 320 per floor) ---
+    function buildMall() {
+      const mallW = 140;
+      const mallD = 320;
+      const storeCatalog = [
+        { name: 'MALL-MART', sub: 'EXPRESS', bg: '#102447', txt: '#7dd3fc' },
+        { name: 'PHARMACY', sub: 'FIRST AID', bg: '#0c3322', txt: '#6ee7b7' },
+        { name: 'ARCADE', sub: 'SNACKS', bg: '#311042', txt: '#f0abfc' },
+        { name: 'FOOD COURT', sub: 'DINER', bg: '#471515', txt: '#fca5a5' },
+        { name: 'MEGA MARKET', sub: 'CANNED', bg: '#3b2b0a', txt: '#fde047' },
+        { name: 'SPORT GEAR', sub: 'BATTERIES', bg: '#1e293b', txt: '#cbd5e1' },
+        { name: 'BOOKSTORE', sub: 'LOUNGE', bg: '#2e1f14', txt: '#fdba74' },
+        { name: 'TECH HUB', sub: 'GADGETS', bg: '#082f49', txt: '#38bdf8' },
+        { name: 'SHOE BARN', sub: 'FOOTWEAR', bg: '#3f1d2e', txt: '#f9a8d4' },
+        { name: 'TOY KINGDOM', sub: 'GIFTS', bg: '#3b0764', txt: '#d8b4fe' },
+        { name: 'CAFE', sub: 'COFFEE', bg: '#362115', txt: '#fde68a' },
+        { name: 'CLOTHING CO', sub: 'APPAREL', bg: '#172554', txt: '#93c5fd' },
+        { name: 'JEWELRY', sub: 'WATCHES', bg: '#1c1917', txt: '#facc15' },
+        { name: 'METRO GYM', sub: 'FITNESS', bg: '#14532d', txt: '#86efac' }
+      ];
+
+      const floorTileTex = createTileTexture();
+      floorTileTex.repeat.set(32, 68);
+      const benchMat = new THREE.MeshStandardMaterial({ color: 0x3a2e25, roughness: 0.85 });
+      const wallMats = [
+        concreteMat,
+        new THREE.MeshStandardMaterial({ map: createConcreteTexture(), color: 0x8a7562, roughness: 0.82 }),
+        new THREE.MeshStandardMaterial({ map: createConcreteTexture(), color: 0x475569, roughness: 0.65, metalness: 0.25 })
+      ];
+      const glassRailMat = new THREE.MeshStandardMaterial({ color: 0x64748b, transparent: true, opacity: 0.28, roughness: 0.15, metalness: 0.4 });
+      const vendingMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0x38bdf8, emissiveIntensity: 0.18, roughness: 0.35, metalness: 0.7 });
+      const debrisMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.95, side: THREE.DoubleSide });
+
+      for (let f = 0; f < FLOOR_COUNT; f++) {
+        const yBase = f * FLOOR_HEIGHT;
+        const floorMat = new THREE.MeshStandardMaterial({ map: createFloorTexture(f), roughness: 0.65, metalness: 0.12 });
+        const fWallMat = wallMats[f % wallMats.length];
+
+        // Floor Slab (segmented on Floors 2 & 3 so the escalator opening is visible from both above and below)
+        if (f === 0) {
+          const floor = new THREE.Mesh(new THREE.PlaneGeometry(mallW, mallD), floorMat);
+          floor.rotation.x = -Math.PI / 2;
+          floor.position.y = yBase;
+          floor.receiveShadow = true;
+          floorMat.polygonOffset = true;
+          floorMat.polygonOffsetFactor = 1;
+          floorMat.polygonOffsetUnits = 1;
+          scene.add(floor);
+        } else {
+          const prevEscX = (f - 1) === 0 ? -22 : 22;
+          const openingHalfW = 2.4;
+          const openingZMin = -8.2;
+          const openingZMax = 8.2;
+          floorMat.polygonOffset = true;
+          floorMat.polygonOffsetFactor = 1;
+          floorMat.polygonOffsetUnits = 1;
+          const leftW = (prevEscX - openingHalfW) - (-mallW / 2);
+          const rightW = (mallW / 2) - (prevEscX + openingHalfW);
+          const frontD = openingZMin - (-mallD / 2);
+          const backD = (mallD / 2) - openingZMax;
+          [
+            { w: leftW, d: mallD, x: -mallW / 2 + leftW / 2, z: 0 },
+            { w: rightW, d: mallD, x: mallW / 2 - rightW / 2, z: 0 },
+            { w: openingHalfW * 2, d: frontD, x: prevEscX, z: -mallD / 2 + frontD / 2 },
+            { w: openingHalfW * 2, d: backD, x: prevEscX, z: mallD / 2 - backD / 2 }
+          ].forEach((seg) => {
+            if (seg.w <= 0 || seg.d <= 0) return;
+            const fSeg = new THREE.Mesh(new THREE.PlaneGeometry(seg.w, seg.d), floorMat);
+            fSeg.rotation.x = -Math.PI / 2;
+            fSeg.position.set(seg.x, yBase, seg.z);
+            fSeg.receiveShadow = true;
+            scene.add(fSeg);
+          });
+        }
+
+        // Ceiling Slab & Arched Glass Skylight on Top Floor
+        if (f < FLOOR_COUNT - 1) {
+          const escX = f === 0 ? -22 : 22;
+          const openingHalfW = 2.4;
+          const openingZMin = -8.2;
+          const openingZMax = 8.2;
+          const ceilMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2 });
+
+          // Build ceiling slab in 4 strips around the escalator opening so you can see straight up/down between floors
+          const leftW = (escX - openingHalfW) - (-mallW / 2);
+          const rightW = (mallW / 2) - (escX + openingHalfW);
+          const frontD = openingZMin - (-mallD / 2);
+          const backD = (mallD / 2) - openingZMax;
+          const ceilY = yBase + FLOOR_HEIGHT - 0.12;
+
+          [
+            { w: leftW, d: mallD, x: -mallW / 2 + leftW / 2, z: 0 },
+            { w: rightW, d: mallD, x: mallW / 2 - rightW / 2, z: 0 },
+            { w: openingHalfW * 2, d: frontD, x: escX, z: -mallD / 2 + frontD / 2 },
+            { w: openingHalfW * 2, d: backD, x: escX, z: mallD / 2 - backD / 2 }
+          ].forEach((seg) => {
+            if (seg.w <= 0 || seg.d <= 0) return;
+            const cSeg = new THREE.Mesh(new THREE.PlaneGeometry(seg.w, seg.d), ceilMat);
+            cSeg.rotation.x = Math.PI / 2;
+            cSeg.position.set(seg.x, ceilY, seg.z);
+            scene.add(cSeg);
+          });
+
+          // Subtle illuminated yellow/cyan rim border around the opening so the next floor is clearly visible
+          const rimMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+          [
+            { w: 0.14, d: openingZMax - openingZMin, x: escX - openingHalfW, z: 0 },
+            { w: 0.14, d: openingZMax - openingZMin, x: escX + openingHalfW, z: 0 },
+            { w: openingHalfW * 2, d: 0.14, x: escX, z: openingZMin },
+            { w: openingHalfW * 2, d: 0.14, x: escX, z: openingZMax }
+          ].forEach((r) => {
+            const rim = new THREE.Mesh(new THREE.BoxGeometry(r.w, 0.18, r.d), rimMat);
+            rim.position.set(r.x, ceilY + 0.08, r.z);
+            scene.add(rim);
+          });
+        } else {
+          // Vaulted barrel-arch skylight ceiling down the center of the mall + solid side ceiling soffits filling to the walls
+          const archRadius = 34;
+          const archGeo = new THREE.CylinderGeometry(archRadius, archRadius, mallD, 16, 1, true, 0, Math.PI);
+          const archMat = new THREE.MeshStandardMaterial({
+            color: 0x1e293b, emissive: 0x0f172a, roughness: 0.25, metalness: 0.6,
+            transparent: true, opacity: 0.72, side: THREE.BackSide
+          });
+          const arch = new THREE.Mesh(archGeo, archMat);
+          arch.rotation.z = Math.PI / 2;
+          arch.rotation.y = Math.PI / 2;
+          arch.position.set(0, yBase + FLOOR_HEIGHT - 0.1, 0);
+          scene.add(arch);
+
+          // Solid flat ceiling wings between the arch edge (±34) and the outer walls (±70) so there is zero gap
+          const sideCeilW = (mallW / 2) - archRadius;
+          const sideCeilMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.95 });
+          [-1, 1].forEach((side) => {
+            const wingCeil = new THREE.Mesh(new THREE.PlaneGeometry(sideCeilW, mallD), sideCeilMat);
+            wingCeil.rotation.x = Math.PI / 2;
+            wingCeil.position.set(side * (archRadius + sideCeilW / 2), yBase + FLOOR_HEIGHT - 0.12, 0);
+            scene.add(wingCeil);
+          });
+
+          for (let rz = -mallD / 2 + 12; rz < mallD / 2; rz += 24) {
+            const rib = new THREE.Mesh(new THREE.TorusGeometry(archRadius - 0.2, 0.35, 6, 18, Math.PI), darkMetalMat);
+            rib.position.set(0, yBase + FLOOR_HEIGHT - 0.1, rz);
+            scene.add(rib);
+          }
+        }
+
+        // Overhead fluorescent light tubes along both wings
+        // Top floor has a hollow glass barrel-arch skylight, so mount lights on the walls instead
+        for (let lz = -130; lz <= 130; lz += 32) {
+          [-1, 1].forEach((side) => {
+            const tMat = new THREE.MeshBasicMaterial({ color: 0xdbeafe });
+            const isTopFloor = f === FLOOR_COUNT - 1;
+            const lx = isTopFloor ? side * 33.4 : side * 24;
+            const ly = isTopFloor ? yBase + 7.2 : yBase + FLOOR_HEIGHT - 0.35;
+            const tube = new THREE.Mesh(
+              isTopFloor
+                ? new THREE.BoxGeometry(0.18, 0.24, 4.2)
+                : new THREE.BoxGeometry(0.28, 0.08, 4.2),
+              tMat
+            );
+            tube.position.set(lx, ly, lz);
+            scene.add(tube);
+
+            if (isTopFloor) {
+              // Dark metal wall bracket behind each wall-mounted light
+              const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.38, 4.4), darkMetalMat);
+              bracket.position.set(side * 33.6, ly, lz);
+              scene.add(bracket);
+            }
+
+            // Real local light source projecting a pool of light onto the floor & walls
+            const pLight = new THREE.PointLight(0xdbeafe, 2.2, 26, 1.5);
+            pLight.position.set(isTopFloor ? side * 31.8 : lx, isTopFloor ? ly - 0.2 : yBase + FLOOR_HEIGHT - 0.85, lz);
+            scene.add(pLight);
+
+            overheadLights.push({
+              mat: tMat,
+              light: pLight,
+              x: lx,
+              z: lz,
+              baseIntensity: 2.2,
+              timer: 0.4 + Math.random() * 4.5,
+              off: false,
+              floor: f
+            });
+          });
+        }
+
+        // Outer Boundary Walls
+        addSolidBox(1, FLOOR_HEIGHT, mallD, -mallW / 2, yBase + FLOOR_HEIGHT / 2, 0, fWallMat);
+        addSolidBox(1, FLOOR_HEIGHT, mallD, mallW / 2, yBase + FLOOR_HEIGHT / 2, 0, fWallMat);
+        addSolidBox(mallW, FLOOR_HEIGHT, 1, 0, yBase + FLOOR_HEIGHT / 2, -mallD / 2, fWallMat);
+        addSolidBox(mallW, FLOOR_HEIGHT, 1, 0, yBase + FLOOR_HEIGHT / 2, mallD / 2, fWallMat);
+
+        // Atrium Pillars
+        for (let z = -128; z <= 128; z += 32) {
+          addSolidBox(2.0, FLOOR_HEIGHT, 2.0, -18, yBase + FLOOR_HEIGHT / 2, z, fWallMat);
+          addSolidBox(2.0, FLOOR_HEIGHT, 2.0, 18, yBase + FLOOR_HEIGHT / 2, z, fWallMat);
+        }
+
+        // Crouch-Only Barriers (player can crouch under with C; tall monster cannot pass)
+        [
+          { x: -24, z: -64, w: 7.5, d: 0.7 },
+          { x: 24, z: 64, w: 7.5, d: 0.7 },
+          { x: 0, z: -96, w: 8.5, d: 0.7 },
+          { x: 0, z: 96, w: 8.5, d: 0.7 }
+        ].forEach((b) => {
+          const beam = new THREE.Mesh(new THREE.BoxGeometry(b.w, 1.6, b.d), darkMetalMat);
+          beam.position.set(b.x, yBase + 2.15, b.z);
+          beam.castShadow = true;
+          scene.add(beam);
+          [-1, 1].forEach((s) => {
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.0, 0.45), new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.5 }));
+            post.position.set(b.x + s * (b.w / 2 - 0.25), yBase + 1.5, b.z);
+            scene.add(post);
+          });
+          colliders.push({
+            minX: b.x - b.w / 2, maxX: b.x + b.w / 2,
+            minZ: b.z - b.d / 2, maxZ: b.z + b.d / 2,
+            floor: f, low: true
+          });
+        });
+
+        // Mall Map Kiosk & Scattered Debris
+        const kiosk = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.1, 0.75), darkMetalMat);
+        kiosk.position.set(-10, yBase + 1.05, 18);
+        scene.add(kiosk);
+        const kioskScreen = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.75), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+        kioskScreen.position.set(-10, yBase + 1.48, 18.39);
+        kioskScreen.rotation.x = -0.25;
+        scene.add(kioskScreen);
+        colliders.push({ minX: -10.8, maxX: -9.2, minZ: 17.5, maxZ: 18.5, floor: f });
+
+        for (let db = 0; db < 18; db++) {
+          const paper = new THREE.Mesh(new THREE.PlaneGeometry(0.55 + Math.random() * 0.6, 0.45 + Math.random() * 0.5), debrisMat);
+          paper.rotation.x = -Math.PI / 2;
+          paper.rotation.z = Math.random() * Math.PI;
+          paper.position.set((Math.random() - 0.5) * 44, yBase + 0.055, (Math.random() - 0.5) * 240);
+          scene.add(paper);
+        }
+
+        // --- Abandoned Decay: Glass Shards, Mold Patches, Messed-Up Papers & Scattered Props ---
+        const glassShardMat = new THREE.MeshStandardMaterial({
+          color: 0xbae6fd, transparent: true, opacity: 0.62, roughness: 0.08, metalness: 0.65,
+          side: THREE.DoubleSide
+        });
+        const moldMat = new THREE.MeshStandardMaterial({
+          color: 0x1a2e1a, transparent: true, opacity: 0.78, roughness: 0.98,
+          polygonOffset: true, polygonOffsetFactor: -2
+        });
+        const messyPaperMat = new THREE.MeshStandardMaterial({
+          color: 0xd6d3d1, roughness: 0.92, side: THREE.DoubleSide
+        });
+        const cardboardMat = new THREE.MeshStandardMaterial({ color: 0x785a3a, roughness: 0.9 });
+        const coneMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.55 });
+
+        // 1. Scattered shattered glass shards near storefronts & corridors
+        for (let gs = 0; gs < 48; gs++) {
+          const shardGeo = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(0, 0, 0),
+            new THREE.Vector3(0.22 + Math.random() * 0.28, 0, (Math.random() - 0.5) * 0.2),
+            new THREE.Vector3((Math.random() - 0.5) * 0.2, 0, 0.2 + Math.random() * 0.26)
+          ]);
+          shardGeo.computeVertexNormals();
+          const shard = new THREE.Mesh(shardGeo, glassShardMat);
+          const side = Math.random() < 0.5 ? -1 : 1;
+          shard.position.set(side * (24 + Math.random() * 14), yBase + 0.06, (Math.random() - 0.5) * 280);
+          shard.rotation.y = Math.random() * Math.PI * 2;
+          scene.add(shard);
+        }
+
+        // 2. Dark creeping mold patches on floors & lower walls
+        for (let mp = 0; mp < 36; mp++) {
+          const r = 0.8 + Math.random() * 2.2;
+          const patch = new THREE.Mesh(new THREE.CircleGeometry(r, 9), moldMat);
+          patch.rotation.x = -Math.PI / 2;
+          patch.position.set((Math.random() - 0.5) * 62, yBase + 0.048, (Math.random() - 0.5) * 280);
+          patch.scale.set(1 + Math.random() * 0.6, 0.7 + Math.random() * 0.6, 1);
+          scene.add(patch);
+
+          if (mp % 3 === 0) {
+            const wallMold = new THREE.Mesh(new THREE.CircleGeometry(0.9 + Math.random() * 1.4, 8), moldMat);
+            const wallSide = Math.random() < 0.5 ? -1 : 1;
+            wallMold.position.set(wallSide * 33.6, yBase + 0.8 + Math.random() * 1.4, (Math.random() - 0.5) * 260);
+            wallMold.rotation.y = wallSide === -1 ? Math.PI / 2 : -Math.PI / 2;
+            scene.add(wallMold);
+          }
+        }
+
+        // 3. Messed-up, crumpled & tilted papers drifting everywhere
+        for (let pp = 0; pp < 65; pp++) {
+          const isCrumpled = Math.random() < 0.4;
+          const pMesh = isCrumpled
+            ? new THREE.Mesh(new THREE.DodecahedronGeometry(0.11 + Math.random() * 0.08, 0), messyPaperMat)
+            : new THREE.Mesh(new THREE.PlaneGeometry(0.32 + Math.random() * 0.35, 0.42 + Math.random() * 0.25), messyPaperMat);
+          pMesh.position.set((Math.random() - 0.5) * 58, yBase + (isCrumpled ? 0.1 : 0.06), (Math.random() - 0.5) * 280);
+          if (!isCrumpled) {
+            pMesh.rotation.x = -Math.PI / 2 + (Math.random() - 0.5) * 0.25;
+            pMesh.rotation.z = Math.random() * Math.PI * 2;
+          }
+          scene.add(pMesh);
+        }
+
+        // 4. Scattered messed-up props (tipped trash bins, knocked caution cones, tilted boxes)
+        for (let sp = 0; sp < 26; sp++) {
+          const px = (Math.random() - 0.5) * 52;
+          const pz = (Math.random() - 0.5) * 260;
+          const propType = sp % 3;
+          if (propType === 0) {
+            // Knocked-over orange caution cone
+            const cone = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.72, 8), coneMat);
+            cone.position.set(px, yBase + 0.22, pz);
+            cone.rotation.z = Math.PI / 2;
+            cone.rotation.y = Math.random() * Math.PI * 2;
+            scene.add(cone);
+          } else if (propType === 1) {
+            // Tipped-over cardboard shipping box
+            const bw = 0.65 + Math.random() * 0.5;
+            const bh = 0.45 + Math.random() * 0.4;
+            const bd = 0.6 + Math.random() * 0.45;
+            const box = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), cardboardMat);
+            box.position.set(px, yBase + bh / 2, pz);
+            box.rotation.set((Math.random() - 0.5) * 0.35, Math.random() * Math.PI * 2, (Math.random() - 0.5) * 0.35);
+            scene.add(box);
+          } else {
+            // Fallen trash bin rolled onto its side
+            const bin = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.32, 0.95, 10), darkMetalMat);
+            bin.position.set(px, yBase + 0.35, pz);
+            bin.rotation.z = Math.PI / 2;
+            bin.rotation.y = Math.random() * Math.PI * 2;
+            scene.add(bin);
+          }
+        }
+
+        // Benches (also randomized loot spawn candidates)
+        [[-8, 48], [8, 48], [-8, -48], [8, -48], [-8, 108], [8, -108], [-10, -84], [10, 84], [-10, 22], [10, -22]].forEach(([bx, bz]) => {
+          addSolidBox(1.2, 0.7, 3.8, bx, yBase + 0.35, bz, benchMat);
+          lootSpots.push({ x: bx, y: yBase + 0.92, z: bz, floor: f, category: 'any' });
+        });
+
+        // Atrium Planters & Trash Bins to make corridors feel full
+        const planterMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
+        const foliageMat = new THREE.MeshStandardMaterial({ color: 0x1e3a2f, roughness: 0.9 });
+        [-115, -75, -35, 35, 75, 115].forEach((pz) => {
+          [-12.5, 12.5].forEach((px) => {
+            addSolidBox(2.2, 0.85, 2.2, px, yBase + 0.425, pz, planterMat);
+            const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05, 0), foliageMat);
+            bush.position.set(px, yBase + 1.35, pz);
+            scene.add(bush);
+          });
+          const binX = pz % 2 === 0 ? -15.2 : 15.2;
+          const bin = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 1.05, 10), darkMetalMat);
+          bin.position.set(binX, yBase + 0.52, pz + 4.5);
+          scene.add(bin);
+          colliders.push({ minX: binX - 0.5, maxX: binX + 0.5, minZ: pz + 4.0, maxZ: pz + 5.0, floor: f });
+        });
+
+        // Multi-tiered Ground Floor Fountain with fallen mannequins
+        if (f === 0) {
+          const fountainBase = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.0, 1.0, 24), concreteMat);
+          fountainBase.position.set(0, 0.5, 0);
+          scene.add(fountainBase);
+          colliders.push({ minX: -5.8, maxX: 5.8, minZ: -5.8, maxZ: 5.8, floor: 0 });
+          const fountainTier1 = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 1.2, 1.6, 16), concreteMat);
+          fountainTier1.position.set(0, 1.6, 0);
+          scene.add(fountainTier1);
+          const fountainTier2 = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 0.6, 1.4, 14), concreteMat);
+          fountainTier2.position.set(0, 2.8, 0);
+          scene.add(fountainTier2);
+          const manMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.6 });
+          [[-6.4, 1.2], [6.2, -1.8]].forEach(([mx, mz], mi) => {
+            const man = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.18, 1.6, 8), manMat);
+            man.position.set(mx, 0.25, mz);
+            man.rotation.z = Math.PI / 2;
+            man.rotation.y = mi === 0 ? 0.6 : -0.9;
+            scene.add(man);
+          });
+        }
+
+        // Storefronts along West & East wings (14 continuous bays per wing = 84 shops total, NO gaps between shops)
+        const bayCount = 14;
+        const baySpacing = 22;
+        const bayStartZ = -((bayCount - 1) * baySpacing) / 2;
+        for (let sIdx = 0; sIdx < bayCount; sIdx++) {
+          const sz = bayStartZ + sIdx * baySpacing;
+          [-1, 1].forEach((side, sideIdx) => {
+            const wallX = side * 34;
+            const info = storeCatalog[(f * 3 + sIdx + sideIdx) % storeCatalog.length];
+
+            // Seamless flanking front walls meeting edge-to-edge with adjacent shops (doorway is sz-2.2 to sz+2.2)
+            addSolidBox(0.7, 3.85, 8.8, wallX, yBase + 1.925, sz - 6.6, concreteMat);
+            addSolidBox(0.7, 3.85, 8.8, wallX, yBase + 1.925, sz + 6.6, concreteMat);
+
+            // Solid dividing partition wall between adjacent shops
+            addSolidBox(22, FLOOR_HEIGHT, 0.6, side * 45, yBase + FLOOR_HEIGHT / 2, sz - baySpacing / 2, concreteMat);
+            if (sIdx === bayCount - 1) {
+              addSolidBox(22, FLOOR_HEIGHT, 0.6, side * 45, yBase + FLOOR_HEIGHT / 2, sz + baySpacing / 2, concreteMat);
+            }
+
+            // Market Sign mounted cleanly flat against the wall (no collider to prevent getting stuck)
+            const signTex = createSignTexture(`${info.name} F${f + 1}`, info.sub, info.bg, info.txt);
+            const signMesh = new THREE.Mesh(
+              new THREE.PlaneGeometry(13, 2.3),
+              new THREE.MeshBasicMaterial({ map: signTex })
+            );
+            signMesh.position.set(wallX - side * 0.38, yBase + 6.9, sz);
+            signMesh.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
+            scene.add(signMesh);
+
+            // Broken Window you can jump/vault through on select storefronts
+            if ((f + sIdx + sideIdx) % 2 === 1) {
+              const winZ = sz + 6.6;
+              const winFrame = new THREE.Mesh(
+                new THREE.BoxGeometry(0.95, 2.4, 3.2),
+                new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.25, roughness: 0.1 })
+              );
+              winFrame.position.set(wallX, yBase + 2.0, winZ);
+              scene.add(winFrame);
+              brokenWindows.push({ x: wallX, z: winZ, floor: f, side, mesh: winFrame });
+            }
+
+            // Shelves, Counters & Vending Machines inside each store
+            const shelfX = side * 46;
+            addSolidBox(1.4, 1.3, 6.2, shelfX, yBase + 0.65, sz - 3.6, darkMetalMat);
+            addSolidBox(1.4, 1.1, 6.2, shelfX, yBase + 0.55, sz + 3.6, benchMat);
+            addSolidBox(0.7, FLOOR_HEIGHT, baySpacing + 0.6, side * 56, yBase + FLOOR_HEIGHT / 2, sz, concreteMat);
+            if (sIdx % 2 === 0) {
+              addSolidBox(1.2, 2.4, 1.4, side * 52, yBase + 1.2, sz - 5.2, vendingMat);
+            }
+            const foodStores = ['MALL-MART', 'MEGA MARKET', 'FOOD COURT', 'CAFE'];
+            const waterStores = ['MALL-MART', 'MEGA MARKET', 'FOOD COURT', 'CAFE', 'PHARMACY', 'METRO GYM'];
+            const batteryStores = ['ARCADE', 'TECH HUB', 'SPORT GEAR', 'TOY KINGDOM', 'JEWELRY'];
+            const spotCat = batteryStores.includes(info.name)
+              ? 'battery'
+              : (foodStores.includes(info.name) ? 'food' : (waterStores.includes(info.name) ? 'water' : 'any'));
+            lootSpots.push({ x: shelfX, y: yBase + 1.52, z: sz - 3.6, floor: f, category: spotCat });
+            lootSpots.push({ x: shelfX, y: yBase + 1.32, z: sz + 3.6, floor: f, category: spotCat === 'food' ? 'water' : spotCat });
+
+            // Unique Store-Specific Interior Props & Theming
+            const propBaseX = side * 49.5;
+            if (info.name === 'MALL-MART' || info.name === 'MEGA MARKET') {
+              // Wooden produce counter with scattered apples, oranges & bananas
+              const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.85 });
+              addSolidBox(2.2, 1.0, 5.4, propBaseX, yBase + 0.5, sz, woodMat);
+              const fruitColors = [0xef4444, 0xf97316, 0xfacc15, 0x22c55e];
+              for (let fi = 0; fi < 14; fi++) {
+                const fMesh = new THREE.Mesh(
+                  new THREE.SphereGeometry(0.14 + Math.random() * 0.05, 8, 8),
+                  new THREE.MeshStandardMaterial({ color: fruitColors[fi % fruitColors.length], roughness: 0.4 })
+                );
+                fMesh.position.set(propBaseX + (Math.random() - 0.5) * 1.6, yBase + 1.14, sz + (Math.random() - 0.5) * 4.6);
+                scene.add(fMesh);
+              }
+            } else if (info.name === 'PHARMACY') {
+              // Clinical white counter with glowing green cross & medicine bottles
+              const whiteMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35 });
+              addSolidBox(1.8, 1.1, 5.0, propBaseX, yBase + 0.55, sz, whiteMat);
+              const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.9, 0.28), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+              crossV.position.set(side * 55.2, yBase + 3.2, sz);
+              const crossH = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.28, 0.9), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+              crossH.position.set(side * 55.2, yBase + 3.2, sz);
+              scene.add(crossV, crossH);
+              for (let bi = 0; bi < 6; bi++) {
+                const bottle = new THREE.Mesh(
+                  new THREE.CylinderGeometry(0.08, 0.08, 0.26, 8),
+                  new THREE.MeshStandardMaterial({ color: bi % 2 === 0 ? 0xf59e0b : 0x38bdf8, roughness: 0.25 })
+                );
+                bottle.position.set(propBaseX + (Math.random() - 0.5) * 1.0, yBase + 1.24, sz - 1.8 + bi * 0.7);
+                scene.add(bottle);
+              }
+            } else if (info.name === 'ARCADE') {
+              // Neon arcade cabinets lined up inside
+              const cabColors = [0xa855f7, 0xec4899, 0x06b6d4];
+              for (let ci = 0; ci < 3; ci++) {
+                const cz = sz - 3.2 + ci * 3.2;
+                addSolidBox(1.1, 2.2, 1.0, propBaseX, yBase + 1.1, cz, darkMetalMat);
+                const scr = new THREE.Mesh(
+                  new THREE.PlaneGeometry(0.75, 0.65),
+                  new THREE.MeshBasicMaterial({ color: cabColors[ci % cabColors.length] })
+                );
+                scr.position.set(propBaseX - side * 0.56, yBase + 1.55, cz);
+                scr.rotation.y = side === -1 ? Math.PI / 2 : -Math.PI / 2;
+                scene.add(scr);
+              }
+            } else if (info.name === 'FOOD COURT' || info.name === 'CAFE') {
+              // Round dining tables & stools
+              const tblMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.5 });
+              [-3.0, 3.0].forEach((dz) => {
+                const tbl = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 0.14, 14), tblMat);
+                tbl.position.set(propBaseX, yBase + 0.9, sz + dz);
+                const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.25, 0.9, 8), darkMetalMat);
+                leg.position.set(propBaseX, yBase + 0.45, sz + dz);
+                scene.add(tbl, leg);
+                colliders.push({ minX: propBaseX - 1.1, maxX: propBaseX + 1.1, minZ: sz + dz - 1.1, maxZ: sz + dz + 1.1, floor: f });
+              });
+            } else if (info.name === 'SPORT GEAR' || info.name === 'METRO GYM') {
+              // Weight rack & dumbbells
+              addSolidBox(1.0, 0.85, 4.6, propBaseX, yBase + 0.425, sz, darkMetalMat);
+              for (let di = 0; di < 5; di++) {
+                const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.55, 8), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.85, roughness: 0.3 }));
+                bar.rotation.z = Math.PI / 2;
+                bar.position.set(propBaseX, yBase + 1.0, sz - 1.6 + di * 0.8);
+                scene.add(bar);
+              }
+            } else if (info.name === 'BOOKSTORE') {
+              // Tall wooden bookshelf filled with colorful books
+              const woodMat = new THREE.MeshStandardMaterial({ color: 0x4a2c18, roughness: 0.85 });
+              addSolidBox(0.9, 3.4, 5.8, propBaseX, yBase + 1.7, sz, woodMat);
+              const bkCols = [0x991b1b, 0x1e3a8a, 0x14532d, 0xca8a04, 0x581c87];
+              for (let row = 0; row < 3; row++) {
+                for (let b = 0; b < 8; b++) {
+                  const book = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.5, 0.25), new THREE.MeshStandardMaterial({ color: bkCols[(b + row) % bkCols.length] }));
+                  book.position.set(propBaseX - side * 0.28, yBase + 1.0 + row * 0.85, sz - 2.1 + b * 0.6);
+                  scene.add(book);
+                }
+              }
+            } else if (info.name === 'TECH HUB') {
+              // Sleek display table with glowing monitors
+              addSolidBox(1.8, 1.0, 5.2, propBaseX, yBase + 0.5, sz, new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.7 }));
+              [-1.5, 0, 1.5].forEach((mz) => {
+                const mon = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.7, 1.0), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+                mon.position.set(propBaseX, yBase + 1.45, sz + mz);
+                scene.add(mon);
+              });
+            } else if (info.name === 'SHOE BARN' || info.name === 'CLOTHING CO') {
+              // Clothing rack / stepped shoe display
+              const rack = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 4.8), new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.9, roughness: 0.2 }));
+              rack.position.set(propBaseX, yBase + 2.1, sz);
+              scene.add(rack);
+              [-1.8, -0.6, 0.6, 1.8].forEach((cz, idx) => {
+                const shirt = new THREE.Mesh(
+                  new THREE.BoxGeometry(0.28, 1.0, 0.65),
+                  new THREE.MeshStandardMaterial({ color: [0x2563eb, 0xdc2626, 0xf8fafc, 0x16a34a][idx % 4], roughness: 0.8 })
+                );
+                shirt.position.set(propBaseX, yBase + 1.5, sz + cz);
+                scene.add(shirt);
+              });
+            } else if (info.name === 'TOY KINGDOM') {
+              // Stacked colorful toy blocks
+              const blkCols = [0xef4444, 0x3b82f6, 0xfacc15, 0x22c55e];
+              for (let ti = 0; ti < 4; ti++) {
+                addSolidBox(0.95, 0.95, 0.95, propBaseX, yBase + 0.48 + (ti % 2) * 0.95, sz - 1.5 + Math.floor(ti / 2) * 2.2, new THREE.MeshStandardMaterial({ color: blkCols[ti], roughness: 0.35 }));
+              }
+            } else if (info.name === 'JEWELRY') {
+              // Glass display counter with sparkling gems
+              const glassCase = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.2, 4.8), glassRailMat);
+              glassCase.position.set(propBaseX, yBase + 0.9, sz);
+              scene.add(glassCase);
+              [-1.4, 0, 1.4].forEach((gz) => {
+                const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+                gem.position.set(propBaseX, yBase + 1.1, sz + gz);
+                scene.add(gem);
+              });
+            }
+
+            // Hidden Secret Passage Door inside select shops
+            if ((f + sIdx + sideIdx) % 4 === 0) {
+              const secX = side * 55.4;
+              const secMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(0.4, 2.8, 1.6),
+                new THREE.MeshStandardMaterial({ color: 0x312e81, emissive: 0x1e1b4b, roughness: 0.4 })
+              );
+              secMesh.position.set(secX, yBase + 1.4, sz);
+              scene.add(secMesh);
+              const destFloor = (f + 1) % FLOOR_COUNT;
+              secretDoors.push({
+                x: secX, z: sz, floor: f,
+                destX: -side * 44, destZ: -sz, destFloor,
+                label: `Secret Passage -> F${destFloor + 1} ${side === -1 ? 'East' : 'West'} Wing`
+              });
+            }
+
+            // Interactive Open/Closed Store Doors (fully solid when closed)
+            const doorPivot = new THREE.Group();
+            const isOpenInit = (f + sIdx + sideIdx) % 2 === 0;
+            doorPivot.position.set(wallX, yBase, sz - 2.2);
+
+            // Door frame (static surround on storefront opening)
+            const frameMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.45, metalness: 0.75 });
+            const frameTop = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.25, 4.9), frameMat);
+            frameTop.position.set(wallX, yBase + 3.72, sz);
+            const frameL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.85, 0.25), frameMat);
+            frameL.position.set(wallX, yBase + 1.92, sz - 2.32);
+            const frameR = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3.85, 0.25), frameMat);
+            frameR.position.set(wallX, yBase + 1.92, sz + 2.32);
+            scene.add(frameTop, frameL, frameR);
+
+            // Solid transom wall above the door so there is NO gap to the ceiling
+            const upperWallH = FLOOR_HEIGHT - 3.85;
+            const upperWall = new THREE.Mesh(
+              new THREE.BoxGeometry(0.7, upperWallH, baySpacing + 0.1),
+              fWallMat
+            );
+            upperWall.position.set(wallX, yBase + 3.85 + upperWallH / 2, sz);
+            upperWall.castShadow = true;
+            upperWall.receiveShadow = true;
+            scene.add(upperWall);
+
+            // Detailed wooden/steel door slab with recessed panel, glass window, kickplate & hardware
+            const doorWoodMat = new THREE.MeshStandardMaterial({ color: 0x3b2f2f, roughness: 0.62, metalness: 0.2 });
+            const doorChromeMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.22, metalness: 0.9 });
+            const doorGlassMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.32, roughness: 0.12, metalness: 0.5 });
+
+            const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.6, 4.4), doorWoodMat);
+            doorMesh.position.set(0, 1.8, 2.2);
+            doorMesh.castShadow = true;
+            doorPivot.add(doorMesh);
+
+            // Lower metallic kickplate
+            const kickplate = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.45, 4.1), doorChromeMat);
+            kickplate.position.set(0, 0.24, 2.2);
+            doorPivot.add(kickplate);
+
+            // Inset glass viewing window with dark trim
+            const winTrim = new THREE.Mesh(new THREE.BoxGeometry(0.27, 1.45, 1.8), frameMat);
+            winTrim.position.set(0, 2.35, 2.2);
+            const winGlass = new THREE.Mesh(new THREE.BoxGeometry(0.29, 1.25, 1.6), doorGlassMat);
+            winGlass.position.set(0, 2.35, 2.2);
+            doorPivot.add(winTrim, winGlass);
+
+            // Push bars & vertical handles on both sides
+            [-0.18, 0.18].forEach((hx) => {
+              const pushBar = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.1, 2.4), doorChromeMat);
+              pushBar.position.set(hx, 1.25, 2.2);
+              const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.55, 8), doorChromeMat);
+              handle.position.set(hx, 1.35, 3.85);
+              doorPivot.add(pushBar, handle);
+            });
+
+            // Heavy-duty hinges on pivot edge
+            [0.65, 1.8, 2.95].forEach((hy) => {
+              const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.22, 8), doorChromeMat);
+              hinge.position.set(0, hy, 0.02);
+              doorPivot.add(hinge);
+            });
+
+            const initAngle = isOpenInit ? (side === -1 ? -Math.PI / 2 : Math.PI / 2) : 0;
+            doorPivot.rotation.y = initAngle;
+            scene.add(doorPivot);
+            const doorCollider = {
+              minX: wallX - 0.85, maxX: wallX + 0.85,
+              minZ: sz - 2.35, maxZ: sz + 2.35,
+              floor: f, isDoor: true, open: isOpenInit
+            };
+            colliders.push(doorCollider);
+            doors.push({ x: wallX, z: sz, floor: f, open: isOpenInit, targetAngle: initAngle, mesh: doorMesh, pivot: doorPivot, collider: doorCollider, side });
+          });
+        }
+
+        // Elevators (2 detailed brushed-steel shafts connecting floors at far ends)
+        [[-14, -142], [14, 142]].forEach(([ex, ez]) => {
+          const dirZ = ez < 0 ? 1 : -1;
+          const steelMat = new THREE.MeshStandardMaterial({ color: 0xa1a8b3, roughness: 0.26, metalness: 0.92 });
+          const darkSteelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.85 });
+          const trimMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.8 });
+
+          // Outer elevator casing frame & recessed interior wall
+          const backBox = new THREE.Mesh(new THREE.BoxGeometry(5.2, 4.8, 0.5), darkMetalMat);
+          backBox.position.set(ex, yBase + 2.4, ez);
+          scene.add(backBox);
+          const headerBar = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.78, 0.68), trimMat);
+          headerBar.position.set(ex, yBase + 4.2, ez + dirZ * 0.16);
+          scene.add(headerBar);
+
+          // Brushed-steel double sliding doors with center rubber gasket seam
+          const elDoorL = new THREE.Mesh(new THREE.BoxGeometry(1.78, 3.65, 0.2), steelMat);
+          elDoorL.position.set(ex - 0.92, yBase + 1.825, ez + dirZ * 0.26);
+          const elDoorR = new THREE.Mesh(new THREE.BoxGeometry(1.78, 3.65, 0.2), steelMat);
+          elDoorR.position.set(ex + 0.92, yBase + 1.825, ez + dirZ * 0.26);
+          const seam = new THREE.Mesh(new THREE.BoxGeometry(0.07, 3.66, 0.22), trimMat);
+          seam.position.set(ex, yBase + 1.83, ez + dirZ * 0.27);
+          const sill = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.08, 0.65), darkSteelMat);
+          sill.position.set(ex, yBase + 0.04, ez + dirZ * 0.35);
+          scene.add(elDoorL, elDoorR, seam, sill);
+
+          // Side framing pillars
+          [-1.98, 1.98].forEach((px) => {
+            const pil = new THREE.Mesh(new THREE.BoxGeometry(0.42, 4.0, 0.62), trimMat);
+            pil.position.set(ex + px, yBase + 2.0, ez + dirZ * 0.18);
+            scene.add(pil);
+          });
+
+          // Digital floor indicator sign above doors
+          const dispBg = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.46, 0.16), new THREE.MeshBasicMaterial({ color: 0x020617 }));
+          dispBg.position.set(ex, yBase + 4.2, ez + dirZ * 0.5);
+          const dispGlow = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.24, 0.18), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+          dispGlow.position.set(ex, yBase + 4.2, ez + dirZ * 0.51);
+          scene.add(dispBg, dispGlow);
+
+          // Glowing landing threshold pad
+          const pad = new THREE.Mesh(
+            new THREE.BoxGeometry(3.8, 0.08, 2.6),
+            new THREE.MeshStandardMaterial({ color: 0x0c4a6e, emissive: 0x0284c7, emissiveIntensity: 0.3 })
+          );
+          pad.position.set(ex, yBase + 0.04, ez + dirZ * 1.8);
+          scene.add(pad);
+
+          // Call button panel with recessed frame & glowing up/down buttons
+          const panel = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.0, 0.2), darkSteelMat);
+          panel.position.set(ex + 2.4, yBase + 1.45, ez + dirZ * 0.32);
+          const btnUp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.22), new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+          btnUp.position.set(ex + 2.4, yBase + 1.62, ez + dirZ * 0.34);
+          const btnDn = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.22), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+          btnDn.position.set(ex + 2.4, yBase + 1.28, ez + dirZ * 0.34);
+          scene.add(panel, btnUp, btnDn);
+
+          const elLight = new THREE.PointLight(0x38bdf8, 1.0, 11);
+          elLight.position.set(ex, yBase + 3.2, ez + dirZ * 1.8);
+          scene.add(elLight);
+          elevators.push({ x: ex, z: ez + dirZ * 1.8, floor: f });
+        });
+
+        // Interactive Detailed Escalators connecting adjacent floors
+        if (f < FLOOR_COUNT - 1) {
+          const escX = f === 0 ? -22 : 22;
+          const escZ = 0;
+          const stepMat = new THREE.MeshStandardMaterial({ color: 0x525d6e, roughness: 0.38, metalness: 0.84 });
+          const skirtMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.78 });
+          const yellowTrimMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.38 });
+          const rubberMat = new THREE.MeshStandardMaterial({ color: 0x090b0f, roughness: 0.9 });
+          const escGlassMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.3, roughness: 0.12, metalness: 0.45 });
+
+          // Structural under-truss & side steel skirts
+          const ramp = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.75, 14.0), darkMetalMat);
+          ramp.position.set(escX, yBase + FLOOR_HEIGHT / 2 - 0.38, escZ);
+          ramp.rotation.x = -0.72;
+          scene.add(ramp);
+          [-1.32, 1.32].forEach((sideX) => {
+            const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.45, 13.8), skirtMat);
+            skirt.position.set(escX + sideX, yBase + FLOOR_HEIGHT / 2 + 0.1, escZ);
+            skirt.rotation.x = -0.72;
+            scene.add(skirt);
+          });
+
+          // Individual ridged stepped treads with yellow safety nosing
+          const stepCount = 20;
+          for (let si = 0; si < stepCount; si++) {
+            const t = si / (stepCount - 1);
+            const sy = yBase + 0.32 + t * (FLOOR_HEIGHT - 0.64);
+            const sz = escZ - 5.0 + t * 10.0;
+            const step = new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.24, 0.56), stepMat);
+            step.position.set(escX, sy, sz);
+            const edge = new THREE.Mesh(new THREE.BoxGeometry(2.44, 0.045, 0.07), yellowTrimMat);
+            edge.position.set(escX, sy + 0.13, sz - 0.26);
+            scene.add(step, edge);
+          }
+
+          // Glass balustrades & continuous black rubber handrails on both sides
+          [-1.4, 1.4].forEach((sideX) => {
+            const bal = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.3, 13.8), escGlassMat);
+            bal.position.set(escX + sideX, yBase + FLOOR_HEIGHT / 2 + 0.68, escZ);
+            bal.rotation.x = -0.72;
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 14.0), rubberMat);
+            rail.position.set(escX + sideX, yBase + FLOOR_HEIGHT / 2 + 1.34, escZ);
+            rail.rotation.x = -0.72;
+            scene.add(bal, rail);
+          });
+
+          // Brushed steel landing comb plates (bottom & top)
+          const plateBot = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.1, 1.5), stepMat);
+          plateBot.position.set(escX, yBase + 0.05, escZ - 5.6);
+          const plateTop = new THREE.Mesh(new THREE.BoxGeometry(3.05, 0.1, 1.5), stepMat);
+          plateTop.position.set(escX, yBase + FLOOR_HEIGHT + 0.05, escZ + 5.6);
+          scene.add(plateBot, plateTop);
+
+          const escLight = new THREE.PointLight(0xfacc15, 0.9, 10);
+          escLight.position.set(escX, yBase + 2.5, escZ - 5.2);
+          scene.add(escLight);
+          escalators.push({ x: escX, z: escZ - 5.2, floor: f, targetFloor: f + 1, dir: 'UP' });
+          escalators.push({ x: escX, z: escZ + 5.2, floor: f + 1, targetFloor: f, dir: 'DOWN' });
+          escalatorRamps.push({ x: escX, halfW: 1.55, zStart: escZ - 5.0, zEnd: escZ + 5.0, floor: f, targetFloor: f + 1 });
+        }
+
+        // Rare Time-Warp Breaker Puzzles (1-2 wall-mounted wire boxes per floor)
+        const wallPuzzleSpots = [
+          { x: -33.4, z: -110, side: -1 },
+          { x: 33.4, z: 110, side: 1 }
+        ];
+        wallPuzzleSpots.forEach((wp, wi) => {
+          const box = new THREE.Mesh(
+            new THREE.BoxGeometry(0.45, 1.5, 1.1),
+            new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0x7c2d12, roughness: 0.4 })
+          );
+          box.position.set(wp.x, yBase + 1.85, wp.z);
+          scene.add(box);
+          const pLight = new THREE.PointLight(0xf97316, 1.1, 10);
+          pLight.position.set(wp.x - wp.side * 0.8, yBase + 2.1, wp.z);
+          scene.add(pLight);
+          puzzles.push({
+            x: wp.x, y: yBase + 1.85, z: wp.z, floor: f,
+            mesh: box, light: pLight, solved: false, reward: 25,
+            type: 'wires', index: wi
+          });
+        });
+
+        // Crawlable Vents (3 per floor) connecting adjacent rooms through the partition wall
+        const ventZList = [-88, 0, 88];
+        ventZList.forEach((vz) => {
+          const side = (f + (vz === 0 ? 1 : 0)) % 2 === 0 ? -1 : 1;
+          const ductX = side * 44;
+          const ductMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.7, side: THREE.DoubleSide });
+          const duct = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.35, 4.4), ductMat);
+          duct.position.set(ductX, yBase + 0.7, vz);
+          scene.add(duct);
+
+          const grateMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.35, metalness: 0.85 });
+          const grateA = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.25, 0.14), grateMat);
+          grateA.position.set(ductX, yBase + 0.7, vz - 2.2);
+          const grateB = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.25, 0.14), grateMat);
+          grateB.position.set(ductX, yBase + 0.7, vz + 2.2);
+          scene.add(grateA, grateB);
+
+          vents.push({
+            x: ductX, z: vz, zA: vz - 2.2, zB: vz + 2.2,
+            floor: f, unlocked: false, grateA, grateB, type: 'vent'
+          });
+        });
+      }
+
+      // Emergency Exit Door at far north end of Floor 1 (z = -159.3)
+      const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(4.4, 4.4, 0.5), darkMetalMat);
+      doorFrame.position.set(0, 2.2, -159.3);
+      scene.add(doorFrame);
+
+      const doorMat = new THREE.MeshStandardMaterial({ color: 0x3b1212, emissive: 0x220000, roughness: 0.5 });
+      const doorMesh = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.8, 0.6), doorMat);
+      doorMesh.position.set(0, 1.9, -159.2);
+      scene.add(doorMesh);
+
+      const signMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+      const exitSign = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.6, 0.2), signMat);
+      exitSign.position.set(0, 4.8, -158.9);
+      scene.add(exitSign);
+
+      const exitLight = new THREE.PointLight(0xff2222, 1.6, 16);
+      exitLight.position.set(0, 3.8, -157.3);
+      scene.add(exitLight);
+
+      const beaconMesh = new THREE.Mesh(
+        new THREE.ConeGeometry(1.2, 6, 16, 1, true),
+        new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.22, side: THREE.DoubleSide })
+      );
+      beaconMesh.position.set(0, 3, -157.0);
+      beaconMesh.visible = false;
+      scene.add(beaconMesh);
+
+      exitDoor = { pos: new THREE.Vector3(0, 1.7, -158.0), light: exitLight, signMat, beaconMesh, doorMat };
+    }
+
+    function setExitDoorVisual(unlocked) {
+      exitUnlocked = unlocked;
+      if (!exitDoor) return;
+      exitDoor.signMat.color.setHex(unlocked ? 0x4ade80 : 0xef4444);
+      exitDoor.light.color.setHex(unlocked ? 0x4ade80 : 0xff2222);
+      exitDoor.light.intensity = unlocked ? 3.0 : 1.6;
+      exitDoor.doorMat.color.setHex(unlocked ? 0x123b22 : 0x3b1212);
+      exitDoor.doorMat.emissive.setHex(unlocked ? 0x0a4a1e : 0x220000);
+      exitDoor.beaconMesh.visible = unlocked;
+    }
+
+    // --- 3D Mutated Mall Employee Entity ---
+    const serpentGroup = new THREE.Group();
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0x8d8f82, roughness: 0.55, metalness: 0.08 });
+    const uniformMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.85, metalness: 0.1 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff1a1a });
+    const boneMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 });
+    const fleshMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, roughness: 0.5 });
+
+    // Legs (torn slacks)
+    const legGeo = new THREE.CylinderGeometry(0.16, 0.12, 1.15, 8);
+    const leftLeg = new THREE.Mesh(legGeo, pantsMat);
+    leftLeg.position.set(-0.22, 0.58, 0);
+    leftLeg.castShadow = true;
+    const rightLeg = new THREE.Mesh(legGeo, pantsMat);
+    rightLeg.position.set(0.22, 0.58, 0);
+    rightLeg.castShadow = true;
+    serpentGroup.add(leftLeg, rightLeg);
+
+    // Hunched Torso (torn blue mall employee polo shirt)
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.25, 0.55), uniformMat);
+    torso.position.set(0, 1.65, 0.08);
+    torso.rotation.x = 0.22;
+    torso.castShadow = true;
+    serpentGroup.add(torso);
+
+    // Employee Nametag & Yellow Lanyard
+    const nameTag = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.14, 0.06), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+    nameTag.position.set(0.24, 1.92, 0.39);
+    nameTag.rotation.x = 0.22;
+    serpentGroup.add(nameTag);
+    const lanyard = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.5, 0.06), new THREE.MeshBasicMaterial({ color: 0xfacc15 }));
+    lanyard.position.set(0, 1.95, 0.38);
+    lanyard.rotation.x = 0.22;
+    serpentGroup.add(lanyard);
+
+    // Distorted Mutated Head
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.38, 12, 12), skinMat);
+    head.scale.set(0.9, 1.18, 0.95);
+    head.position.set(0, 2.55, 0.28);
+    head.castShadow = true;
+    serpentGroup.add(head);
+
+    // Glowing Red Eyes
+    const leftEye = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), eyeMat);
+    leftEye.position.set(-0.14, 2.62, 0.6);
+    const rightEye = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 10), eyeMat);
+    rightEye.position.set(0.14, 2.62, 0.6);
+    serpentGroup.add(leftEye, rightEye);
+
+    // Uncanny Jaw & Jagged Fangs
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.22), fleshMat);
+    jaw.position.set(0, 2.28, 0.56);
+    serpentGroup.add(jaw);
+    for (let i = -2; i <= 2; i++) {
+      const tooth = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.14, 5), boneMat);
+      tooth.position.set(i * 0.055, 2.38, 0.64);
+      tooth.rotation.x = Math.PI;
+      serpentGroup.add(tooth);
+    }
+
+    // Elongated Mutated Clawed Arms
+    const armGeo = new THREE.CylinderGeometry(0.09, 0.13, 1.85, 8);
+    const leftArm = new THREE.Mesh(armGeo, skinMat);
+    leftArm.position.set(-0.62, 1.55, 0.35);
+    leftArm.rotation.z = 0.25;
+    leftArm.rotation.x = -0.55;
+    leftArm.castShadow = true;
+    const rightArm = new THREE.Mesh(armGeo, skinMat);
+    rightArm.position.set(0.62, 1.55, 0.35);
+    rightArm.rotation.z = -0.25;
+    rightArm.rotation.x = -0.55;
+    rightArm.castShadow = true;
+    serpentGroup.add(leftArm, rightArm);
+
+    // Mutated Spine Growths / Tendrils on Back
+    const tendrilSegments = [];
+    for (let i = 0; i < 4; i++) {
+      const tendril = new THREE.Mesh(new THREE.ConeGeometry(0.12 - i * 0.02, 0.85, 6), fleshMat);
+      tendril.position.set((i % 2 === 0 ? -1 : 1) * 0.18, 1.7 + i * 0.18, -0.35);
+      tendril.rotation.x = -0.85;
+      serpentGroup.add(tendril);
+      tendrilSegments.push(tendril);
+    }
+
+    serpentGroup.position.set(0, 0, -34);
+    serpentGroup.scale.set(1.85, 1.85, 1.85);
+    scene.add(serpentGroup);
+    const chaserSprite = serpentGroup;
+
+    // Small red ambience tightly around the entity
+    const chaserGlow = new THREE.PointLight(0xff1111, 2.4, 11.0);
+    chaserGlow.position.set(0, 4.8, -34);
+    scene.add(chaserGlow);
+
+    document.querySelectorAll('.chaser-file-input').forEach((input) => {
+      input.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          jumpscareImg.src = ev.target.result;
+          showToast('Jumpscare image updated!');
+        };
+        reader.readAsDataURL(file);
+      });
+    });
+
+    // --- Loot Spawner (Variety of Food, Water & Batteries on Shelves/Counters) ---
+    function spawnLoot() {
+      lootItems.forEach((it) => scene.remove(it.mesh));
+      lootItems = [];
+
+      const storeSpots = lootSpots.filter((sp) => sp.category !== 'any').sort(() => Math.random() - 0.5);
+      const outsideSpots = lootSpots.filter((sp) => sp.category === 'any').sort(() => Math.random() - 0.5);
+      // Frequent inside stores (~65%), rare outside of stores (~12%)
+      const selectedSpots = [
+        ...storeSpots.slice(0, Math.floor(storeSpots.length * 0.65)),
+        ...outsideSpots.slice(0, Math.max(1, Math.floor(outsideSpots.length * 0.12)))
+      ];
+      const foodVariants = [
+        { type: 'food', subtype: 'chips', label: 'Bag of Chips (+18% Hunger)', value: 18, color: 0xeab308 },
+        { type: 'food', subtype: 'soup', label: 'Canned Soup (+35% Hunger)', value: 35, color: 0xc2410c },
+        { type: 'food', subtype: 'mre', label: 'Steak MRE (+55% Hunger)', value: 55, color: 0x3f6212 }
+      ];
+      const waterVariants = [
+        { type: 'water', subtype: 'soda', label: 'Soda Can (+20% Thirst)', value: 20, color: 0xef4444 },
+        { type: 'water', subtype: 'water', label: 'Water Bottle (+35% Thirst)', value: 35, color: 0xbae6fd },
+        { type: 'water', subtype: 'sports', label: 'Sports Drink (+55% Thirst)', value: 55, color: 0x06b6d4 }
+      ];
+      const batteryVariant = { type: 'battery', subtype: 'battery', label: 'Battery Cell (+65% Battery)', value: 65, color: 0xeab308 };
+
+      selectedSpots.forEach((sp, i) => {
+        const mod = i % 3;
+        // Strictly match item type to the store's category
+        const allowed = sp.category === 'battery'
+          ? 'battery'
+          : (sp.category === 'food'
+            ? 'food'
+            : (sp.category === 'water'
+              ? 'water'
+              : (mod === 0 ? 'food' : (mod === 1 ? 'water' : 'battery'))));
+        const spec = allowed === 'food'
+          ? foodVariants[Math.floor(Math.random() * foodVariants.length)]
+          : (allowed === 'water' ? waterVariants[Math.floor(Math.random() * waterVariants.length)] : batteryVariant);
+        const type = spec.type;
+        const group = new THREE.Group();
+
+        if (type === 'food') {
+          if (spec.subtype === 'chips') {
+            const bag = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.42, 0.14), new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.35, metalness: 0.25 }));
+            group.add(bag);
+          } else if (spec.subtype === 'mre') {
+            const pack = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.26, 0.26), new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.6, metalness: 0.1 }));
+            group.add(pack);
+          } else {
+            const canBody = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.38, 16), new THREE.MeshStandardMaterial({ color: 0xb0b8c1, roughness: 0.3, metalness: 0.85 }));
+            const labelBand = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.185, 0.24, 16), new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.5 }));
+            group.add(canBody, labelBand);
+          }
+        } else if (type === 'water') {
+          if (spec.subtype === 'soda') {
+            const can = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.3, 14), new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.25, metalness: 0.75 }));
+            group.add(can);
+          } else {
+            const bottleMat = new THREE.MeshStandardMaterial({ color: spec.color, roughness: 0.15, metalness: 0.1, transparent: true, opacity: spec.subtype === 'sports' ? 0.8 : 0.65 });
+            const capMat = new THREE.MeshStandardMaterial({ color: spec.subtype === 'sports' ? 0x0e7490 : 0x0284c7, roughness: 0.4 });
+            const body = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.42, 14), bottleMat);
+            const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.13, 0.12, 14), bottleMat);
+            neck.position.y = 0.27;
+            const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.07, 12), capMat);
+            cap.position.y = 0.35;
+            group.add(body, neck, cap);
+          }
+        } else {
+          const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.36, 12), new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.35, metalness: 0.7 }));
+          const topMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.25, metalness: 0.85 });
+          const top = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.12, 12), topMat);
+          top.position.y = 0.14;
+          const nub = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.05, 10), topMat);
+          nub.position.y = 0.22;
+          group.add(body, top, nub);
+        }
+
+        group.position.set(sp.x, sp.y, sp.z);
+        scene.add(group);
+        lootItems.push({
+          mesh: group,
+          type,
+          subtype: spec.subtype,
+          label: spec.label,
+          value: spec.value,
+          floor: sp.floor,
+          baseY: sp.y,
+          collected: false,
+          bobOffset: Math.random() * Math.PI * 2
+        });
+      });
+
+      spawnNightKey();
+    }
+
+    function spawnNightKey() {
+      if (nightKey && nightKey.mesh) scene.remove(nightKey.mesh);
+      nightKey = null;
+      hasCurrentKey = false;
+      if (gameMode !== 'survival' || lootSpots.length === 0) return;
+
+      const colorSpec = KEY_COLORS[(currentNight - 1) % KEY_COLORS.length];
+      const sp = lootSpots[Math.floor(Math.random() * lootSpots.length)];
+
+      const group = new THREE.Group();
+      const keyMat = new THREE.MeshStandardMaterial({
+        color: colorSpec.hex,
+        emissive: colorSpec.hex,
+        emissiveIntensity: 1.25,
+        roughness: 0.12,
+        metalness: 0.9
+      });
+      const bow = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.05, 8, 16), keyMat);
+      bow.position.set(0, 0.22, 0);
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.48, 8), keyMat);
+      shaft.position.set(0, -0.08, 0);
+      const tooth1 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, 0.05), keyMat);
+      tooth1.position.set(0.08, -0.18, 0);
+      const tooth2 = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.06, 0.05), keyMat);
+      tooth2.position.set(0.1, -0.28, 0);
+
+      const kLight = new THREE.PointLight(colorSpec.hex, 2.8, 12);
+      kLight.position.set(0, 0.2, 0);
+      group.add(bow, shaft, tooth1, tooth2, kLight);
+
+      // Orbiting twinkling sparkle crystals so the key is easier to spot at night
+      const sparkles = [];
+      const sparkleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      for (let i = 0; i < 6; i++) {
+        const sMesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.045, 0), sparkleMat);
+        const angle = (i / 6) * Math.PI * 2;
+        sMesh.position.set(Math.cos(angle) * 0.42, (Math.random() - 0.5) * 0.35, Math.sin(angle) * 0.42);
+        group.add(sMesh);
+        sparkles.push({ mesh: sMesh, angle, speed: 1.8 + Math.random() * 1.4, phase: Math.random() * Math.PI * 2 });
+      }
+
+      group.position.set(sp.x, sp.y + 0.15, sp.z);
+      scene.add(group);
+      nightKey = {
+        mesh: group,
+        sparkles,
+        colorName: colorSpec.name,
+        colorCss: colorSpec.css,
+        floor: sp.floor,
+        baseY: sp.y + 0.15,
+        collected: false
+      };
+    }
+
+    // --- UI Helpers ---
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.style.opacity = '1';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toastEl.style.opacity = '0'; }, 2400);
+    }
+
+    function updateHotbarSelection() {
+      const slots = ['slot-food', 'slot-water', 'slot-battery'];
+      slots.forEach((id, idx) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (idx === player.selectedSlot) {
+          el.classList.add('border-amber-400', 'scale-105');
+          el.classList.remove('border-white/25');
+        } else {
+          el.classList.remove('border-amber-400', 'scale-105');
+          el.classList.add('border-white/25');
+        }
+      });
+    }
+
+    function consumeItem(slotIdx) {
+      if (state !== 'playing') return;
+      if (slotIdx === 0 && player.inv.food > 0) {
+        player.inv.food--;
+        const val = player.foodQueue.length ? player.foodQueue.shift() : 35;
+        player.hunger = Math.min(100, player.hunger + val);
+        playPickupSound();
+        showToast(`Ate Food (+${val}% Hunger)`);
+        makeNoise(player.pos, 14);
+      } else if (slotIdx === 1 && player.inv.water > 0) {
+        player.inv.water--;
+        const val = player.waterQueue.length ? player.waterQueue.shift() : 35;
+        player.thirst = Math.min(100, player.thirst + val);
+        playPickupSound();
+        showToast(`Drank Water (+${val}% Thirst)`);
+        makeNoise(player.pos, 14);
+      } else if (slotIdx === 2 && player.inv.battery > 0) {
+        player.inv.battery--;
+        player.battery = Math.min(100, player.battery + 65);
+        playPickupSound();
+        showToast('Recharged Flashlight (+65%)');
+        makeNoise(player.pos, 16);
+      }
+      updateHUD();
+    }
+
+    function updateHUD() {
+      hungerBar.style.width = `${Math.max(0, player.hunger)}%`;
+      hungerVal.textContent = `${Math.round(player.hunger)}%`;
+      thirstBar.style.width = `${Math.max(0, player.thirst)}%`;
+      thirstVal.textContent = `${Math.round(player.thirst)}%`;
+      healthBar.style.width = `${Math.max(0, player.health)}%`;
+      healthVal.textContent = `${Math.round(player.health)}%`;
+      staminaBar.style.width = `${Math.max(0, player.stamina)}%`;
+      staminaVal.textContent = `${Math.round(player.stamina)}%`;
+      batteryBar.style.width = `${Math.max(0, player.battery)}%`;
+      batteryVal.textContent = `${Math.round(player.battery)}%`;
+
+      invFoodEl.textContent = player.inv.food;
+      invWaterEl.textContent = player.inv.water;
+      invBatteryEl.textContent = player.inv.battery;
+
+      flashlightStatusEl.textContent = `FLASHLIGHT: ${player.flashlightOn ? 'ON' : 'OFF'}`;
+      flashlightStatusEl.className = player.flashlightOn ? 'text-yellow-300 font-semibold' : 'text-gray-400 font-semibold';
+      crouchStatusEl.textContent = player.crouching ? 'CROUCHING' : 'STANDING';
+      crouchStatusEl.className = player.crouching ? 'text-sky-300 font-semibold' : 'text-gray-400 font-semibold';
+
+      if (player.hunger <= 0 || player.thirst <= 0) {
+        criticalWarning.classList.remove('hidden');
+        criticalWarning.textContent = player.hunger <= 0 && player.thirst <= 0
+          ? 'STARVING & DEHYDRATED!'
+          : (player.hunger <= 0 ? 'CRITICAL HUNGER!' : 'CRITICAL THIRST!');
+      } else {
+        criticalWarning.classList.add('hidden');
+      }
+
+      if (gameMode === 'survival') {
+        modeLabel.textContent = isDayTime ? `DAY ${currentNight} / ${TOTAL_NIGHTS}` : `NIGHT ${currentNight} / ${TOTAL_NIGHTS}`;
+        modeLabel.className = isDayTime
+          ? 'font-display text-[11px] md:text-xs text-amber-300 font-bold tracking-widest uppercase'
+          : 'font-display text-[11px] md:text-xs text-red-400 font-bold tracking-widest uppercase';
+        timerLabel.textContent = isDayTime ? 'SCAVENGE BEFORE DARK' : (timeRemaining <= 15 ? 'HE HEARS EVERYTHING!' : 'SURVIVE UNTIL DAWN');
+        timerDisplay.textContent = formatTime(timeRemaining);
+
+        const keyStatusEl = document.getElementById('key-status');
+        const keyDotEl = document.getElementById('key-dot');
+        const keyTextEl = document.getElementById('key-status-text');
+        if (nightKey) {
+          keyStatusEl.classList.remove('hidden');
+          keyDotEl.style.backgroundColor = nightKey.colorCss;
+          keyTextEl.textContent = hasCurrentKey
+            ? `${nightKey.colorName} KEY: FOUND`
+            : `${nightKey.colorName} KEY (F${nightKey.floor + 1})`;
+        } else {
+          keyStatusEl.classList.add('hidden');
+        }
+        objectiveText.classList.toggle('hidden', !exitUnlocked);
+      } else {
+        modeLabel.textContent = `ENDLESS • ${isDayTime ? 'DAY' : 'NIGHT'} ${dayCount}`;
+        timerLabel.textContent = 'SURVIVAL TIME';
+        timerDisplay.textContent = formatTime(endlessTime);
+        document.getElementById('key-status').classList.add('hidden');
+        objectiveText.classList.add('hidden');
+      }
+    }
+
+    // --- Sound Detection (Balanced Hunting) ---
+    function makeNoise(pos, radius) {
+      if (isDayTime || state !== 'playing') return;
+      const dist = pos.distanceTo(serpentGroup.position);
+      const isFrenzy = gameMode === 'survival' && !isDayTime && timeRemaining <= 15;
+      if (dist <= radius || isFrenzy) {
+        lastHeardPos = pos.clone();
+        investigateTimer = 6.5;
+      }
+    }
+
+    // --- Nearest Interactables ---
+    function getNearestLoot() {
+      let best = null, bestD = 3.2;
+      lootItems.forEach((it) => {
+        if (it.collected || it.floor !== player.floor) return;
+        const d = Math.hypot(player.pos.x - it.mesh.position.x, player.pos.z - it.mesh.position.z);
+        if (d < bestD) { bestD = d; best = it; }
+      });
+      return best;
+    }
+
+    function getNearestKey() {
+      if (!nightKey || nightKey.collected || nightKey.floor !== player.floor) return null;
+      const d = Math.hypot(player.pos.x - nightKey.mesh.position.x, player.pos.z - nightKey.mesh.position.z);
+      return d < 3.4 ? nightKey : null;
+    }
+
+    function getNearestDoor() {
+      let best = null, bestD = 3.8;
+      doors.forEach((dr) => {
+        if (dr.floor !== player.floor) return;
+        const d = Math.hypot(player.pos.x - dr.x, player.pos.z - dr.z);
+        if (d < bestD) { bestD = d; best = dr; }
+      });
+      return best;
+    }
+
+    function getNearestBrokenWindow() {
+      let best = null, bestD = 3.2;
+      brokenWindows.forEach((bw) => {
+        if (bw.floor !== player.floor) return;
+        const d = Math.hypot(player.pos.x - bw.x, player.pos.z - bw.z);
+        if (d < bestD) { bestD = d; best = bw; }
+      });
+      return best;
+    }
+
+    function getNearestElevator() {
+      let best = null, bestD = 3.8;
+      elevators.forEach((el) => {
+        if (el.floor !== player.floor) return;
+        const d = Math.hypot(player.pos.x - el.x, player.pos.z - el.z);
+        if (d < bestD) { bestD = d; best = el; }
+      });
+      return best;
+    }
+
+    function getNearestSecretDoor() {
+      let best = null, bestD = 3.2;
+      secretDoors.forEach((sd) => {
+        if (sd.floor !== player.floor) return;
+        const d = Math.hypot(player.pos.x - sd.x, player.pos.z - sd.z);
+        if (d < bestD) { bestD = d; best = sd; }
+      });
+      return best;
+    }
+
+    function getNearestPuzzle() {
+      let best = null, bestD = 3.2;
+      puzzles.forEach((pz) => {
+        if (pz.solved || pz.floor !== player.floor) return;
+        const d = Math.hypot(player.pos.x - pz.x, player.pos.z - pz.z);
+        if (d < bestD) { bestD = d; best = pz; }
+      });
+      return best;
+    }
+
+    function getNearestVent() {
+      let best = null, bestD = 3.4;
+      vents.forEach((v) => {
+        if (v.floor !== player.floor) return;
+        const dA = Math.hypot(player.pos.x - v.x, player.pos.z - v.zA);
+        const dB = Math.hypot(player.pos.x - v.x, player.pos.z - v.zB);
+        const d = Math.min(dA, dB);
+        if (d < bestD) { bestD = d; best = v; }
+      });
+      return best;
+    }
+
+    // --- Interactive Puzzle Modal (Wires for Power Boxes, Match 4 Lines for Vents) ---
+    const puzzleModal = document.getElementById('puzzle-modal');
+    const puzzleSubtitle = document.getElementById('puzzle-subtitle');
+    const puzzleTitle = document.getElementById('puzzle-title');
+    const puzzleDesc = document.getElementById('puzzle-desc');
+    const puzzleBody = document.getElementById('puzzle-body');
+    const puzzleCloseBtn = document.getElementById('puzzle-close-btn');
+    let activePuzzle = null;
+
+    function closePuzzleModal() {
+      activePuzzle = null;
+      puzzleModal.classList.add('hidden');
+      puzzleModal.classList.remove('flex');
+      if (state === 'playing') {
+        renderer.domElement.requestPointerLock?.();
+      }
+    }
+    puzzleCloseBtn.addEventListener('click', closePuzzleModal);
+
+    function openPuzzleModal(target) {
+      activePuzzle = target;
+      document.exitPointerLock?.();
+      puzzleBody.innerHTML = '';
+      puzzleModal.classList.remove('hidden');
+      puzzleModal.classList.add('flex');
+      makeNoise(player.pos, 34);
+
+      if (target.type === 'vent') {
+        puzzleSubtitle.textContent = 'VENTILATION LOCK';
+        puzzleTitle.textContent = 'ALIGN THE 4 CIRCUIT LINES';
+        puzzleDesc.textContent = 'Click each bar to align all 4 lines to the center (vertical) to open the vent.';
+        const angles = [1, 2, 3, 1].map(() => (Math.floor(Math.random() * 3) + 1) * 90);
+        const row = document.createElement('div');
+        row.className = 'flex items-center justify-center gap-4 py-4';
+        angles.forEach((deg, idx) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'w-14 h-20 rounded border border-sky-400/50 bg-slate-900 flex items-center justify-center cursor-pointer hover:border-sky-300 transition';
+          const bar = document.createElement('div');
+          bar.className = 'w-2 h-12 rounded bg-sky-400 transition-transform duration-150';
+          bar.style.transform = `rotate(${angles[idx]}deg)`;
+          btn.appendChild(bar);
+          btn.addEventListener('click', () => {
+            angles[idx] = (angles[idx] + 90) % 360;
+            bar.style.transform = `rotate(${angles[idx]}deg)`;
+            playClickSound(true);
+            if (angles.every((a) => a % 180 === 0)) {
+              target.unlocked = true;
+              if (target.grateA) target.grateA.visible = false;
+              if (target.grateB) target.grateB.visible = false;
+              playPickupSound();
+              showToast('Vent unlocked! Press C to crouch and crawl through.');
+              closePuzzleModal();
+            }
+          });
+          row.appendChild(btn);
+        });
+        puzzleBody.appendChild(row);
+      } else {
+        const pairCount = Math.min(6, 3 + Math.floor((currentNight - 1) / 2));
+        puzzleSubtitle.textContent = 'BREAKER TERMINAL';
+        puzzleTitle.textContent = `CONNECT THE WIRES (${pairCount} PAIRS)`;
+        puzzleDesc.textContent = 'Match each color on the left with the same color on the right to shave 25s off the timer.';
+        const wireColors = ['#ef4444', '#3b82f6', '#22c55e', '#facc15', '#a855f7', '#f97316'].slice(0, pairCount);
+        const rightOrder = [...wireColors].sort(() => Math.random() - 0.5);
+        let selectedLeft = null;
+        const matched = new Set();
+
+        const grid = document.createElement('div');
+        grid.className = 'flex justify-between items-center gap-6 px-4 py-2';
+        const leftCol = document.createElement('div');
+        leftCol.className = 'flex flex-col gap-2.5';
+        const rightCol = document.createElement('div');
+        rightCol.className = 'flex flex-col gap-2.5';
+
+        wireColors.forEach((col) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'w-16 h-8 rounded-full border-2 border-white/40 cursor-pointer transition';
+          b.style.backgroundColor = col;
+          b.addEventListener('click', () => {
+            if (matched.has(col)) return;
+            selectedLeft = { col, el: b };
+            Array.from(leftCol.children).forEach((c) => c.classList.remove('ring-4', 'ring-white'));
+            b.classList.add('ring-4', 'ring-white');
+            playClickSound(true);
+          });
+          leftCol.appendChild(b);
+        });
+
+        rightOrder.forEach((col) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'w-16 h-8 rounded-full border-2 border-white/40 cursor-pointer transition';
+          b.style.backgroundColor = col;
+          b.addEventListener('click', () => {
+            if (!selectedLeft || matched.has(col)) return;
+            if (selectedLeft.col === col) {
+              matched.add(col);
+              selectedLeft.el.style.opacity = '0.35';
+              selectedLeft.el.classList.remove('ring-4', 'ring-white');
+              b.style.opacity = '0.35';
+              selectedLeft = null;
+              playPickupSound();
+              if (matched.size === pairCount) {
+                target.solved = true;
+                if (target.light) target.light.color.setHex(0x22c55e);
+                if (!isDayTime && gameMode === 'survival') {
+                  timeRemaining = Math.max(0, timeRemaining - target.reward);
+                }
+                showToast(`Breaker bypassed! -${target.reward}s`);
+                closePuzzleModal();
+              }
+            } else {
+              playClickSound(false);
+              showToast('Wrong wire! Try again.');
+            }
+          });
+          rightCol.appendChild(b);
+        });
+
+        grid.appendChild(leftCol);
+        grid.appendChild(rightCol);
+        puzzleBody.appendChild(grid);
+      }
+    }
+
+    // --- Interaction Handler ---
+    function tryInteract() {
+      if (state !== 'playing' || isElevatorBusy) return;
+
+      // 1. Check Night Key
+      const nearKey = getNearestKey();
+      if (nearKey) {
+        nearKey.collected = true;
+        nearKey.mesh.visible = false;
+        hasCurrentKey = true;
+        keysCollected++;
+        playPickupSound();
+        showToast(`Picked up the ${nearKey.colorName} KEY!`);
+        makeNoise(player.pos, 48);
+        updateHUD();
+        return;
+      }
+
+      // 2. Check Loot
+      const nearLoot = getNearestLoot();
+      if (nearLoot) {
+        nearLoot.collected = true;
+        nearLoot.mesh.visible = false;
+        itemsCollectedCount++;
+        if (nearLoot.type === 'food') {
+          player.inv.food++;
+          player.foodQueue.push(nearLoot.value);
+        } else if (nearLoot.type === 'water') {
+          player.inv.water++;
+          player.waterQueue.push(nearLoot.value);
+        } else {
+          player.inv.battery++;
+        }
+        pickupAnimTimer = 0.28;
+        playPickupSound();
+        showToast(`Collected ${nearLoot.label}`);
+        makeNoise(player.pos, 30);
+        updateHUD();
+        return;
+      }
+
+      // 3. Check Emergency Exit
+      if (exitUnlocked && player.floor === 0 && player.pos.distanceTo(exitDoor.pos) < 4.5) {
+        if (gameMode === 'survival' && currentNight === TOTAL_NIGHTS && !hasCurrentKey) {
+          showToast(`Find the ${nightKey ? nightKey.colorName : 'FINAL'} KEY to unlock the exit!`);
+          return;
+        }
+        triggerVictory();
+        return;
+      }
+
+      // 4. Check Power Box Puzzle
+      const nearPz = getNearestPuzzle();
+      if (nearPz) {
+        openPuzzleModal(nearPz);
+        return;
+      }
+
+      // 5. Check Vent
+      const nearVent = getNearestVent();
+      if (nearVent && !nearVent.unlocked) {
+        openPuzzleModal(nearVent);
+        return;
+      }
+
+      // 6. Check Door
+      const nearDr = getNearestDoor();
+      if (nearDr) {
+        nearDr.open = !nearDr.open;
+        nearDr.collider.open = nearDr.open;
+        nearDr.targetAngle = nearDr.open ? (nearDr.side === -1 ? -Math.PI / 2 : Math.PI / 2) : 0;
+        playClickSound(nearDr.open);
+        makeNoise(player.pos, 36);
+        return;
+      }
+
+      // 7. Check Elevator
+      const nearEl = getNearestElevator();
+      if (nearEl) {
+        isElevatorBusy = true;
+        makeNoise(player.pos, 46);
+        fadeOverlay.style.opacity = '1';
+        setTimeout(() => {
+          player.floor = (player.floor + 1) % FLOOR_COUNT;
+          player.pos.y = player.floor * FLOOR_HEIGHT + player.currentHeight;
+          fadeOverlay.style.opacity = '0';
+          isElevatorBusy = false;
+          showToast(`Elevator: Floor ${player.floor + 1}`);
+        }, 320);
+        return;
+      }
+
+      // 8. Check Secret Door
+      const nearSec = getNearestSecretDoor();
+      if (nearSec) {
+        player.floor = nearSec.destFloor;
+        player.pos.set(nearSec.destX, nearSec.destFloor * FLOOR_HEIGHT + player.currentHeight, nearSec.destZ);
+        playClickSound(true);
+        showToast(nearSec.label);
+        return;
+      }
+    }
+
+    // --- Collision Helpers ---
+    function checkCollision(pos, radius, floor, isPlayer) {
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (c.floor !== floor) continue;
+        if (c.isDoor && c.open) continue;
+        if (c.low && isPlayer && player.crouching) continue;
+        const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));
+        const cz = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
+        const dx = pos.x - cx;
+        const dz = pos.z - cz;
+        if (dx * dx + dz * dz < radius * radius) return true;
+      }
+      return false;
+    }
+
+    function resolveStuck(pos, radius, floor, isPlayer) {
+      for (let iter = 0; iter < 4; iter++) {
+        let hit = false;
+        for (let i = 0; i < colliders.length; i++) {
+          const c = colliders[i];
+          if (c.floor !== floor) continue;
+          if (c.isDoor && c.open) continue;
+          if (c.low && isPlayer && player.crouching) continue;
+          const cx = Math.max(c.minX, Math.min(pos.x, c.maxX));
+          const cz = Math.max(c.minZ, Math.min(pos.z, c.maxZ));
+          const dx = pos.x - cx;
+          const dz = pos.z - cz;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < radius * radius) {
+            const d = Math.sqrt(d2) || 0.001;
+            const push = radius - d + 0.01;
+            pos.x += (dx / d) * push;
+            pos.z += (dz / d) * push;
+            hit = true;
+          }
+        }
+        if (!hit) break;
+      }
+    }
+
+    // --- Game Flow ---
+    function resetGame(keepNight = false) {
+      if (!keepNight) {
+        currentNight = 1;
+        keysCollected = 0;
+      }
+      isDayTime = true;
+      timeRemaining = DAY_DURATION;
+      endlessTime = 0;
+      dayCount = 1;
+      itemsCollectedCount = 0;
+      hungerDamageTimer = 0;
+      thirstDamageTimer = 0;
+      setExitDoorVisual(false);
+
+      player.floor = 0;
+      player.pos.set(0, 1.7, 14);
+      player.yaw = 0;
+      player.pitch = 0;
+      player.hunger = 100;
+      player.thirst = 100;
+      player.health = 100;
+      player.stamina = 100;
+      player.battery = 100;
+      player.flashlightOn = false;
+      player.crouching = false;
+      flashlight.visible = false;
+      flLens.visible = false;
+      player.inv = { food: 0, water: 0, battery: 0 };
+      player.foodQueue = [];
+      player.waterQueue = [];
+
+      puzzles.forEach((pz) => {
+        pz.solved = false;
+        if (pz.light) pz.light.color.setHex(0xf97316);
+      });
+
+      serpentGroup.position.set(0, 0, -48);
+      lastHeardPos = null;
+      investigateTimer = 0;
+      hitCooldown = 0;
+      spawnLoot();
+      updateHUD();
+    }
+
+    function startPlay() {
+      initAudio();
+      startScreen.classList.add('hidden');
+      pauseScreen.classList.add('hidden');
+      pauseScreen.classList.remove('flex');
+      endScreen.classList.add('hidden');
+      endScreen.classList.remove('flex');
+      intermissionScreen.classList.add('hidden');
+      intermissionScreen.classList.remove('flex');
+      hud.classList.remove('hidden');
+      crosshair.classList.remove('hidden');
+      document.getElementById('vignette').classList.remove('hidden-on-title');
+      viewRig.visible = true;
+      state = 'playing';
+      renderer.domElement.requestPointerLock?.();
+    }
+
+    function triggerGameOver(reason) {
+      state = 'ended';
+      document.exitPointerLock?.();
+      viewRig.visible = false;
+      hud.classList.add('hidden');
+      crosshair.classList.add('hidden');
+      playJumpscareSound();
+      if (jumpscareImg.src) {
+        jumpscareDiv.style.display = 'flex';
+        setTimeout(() => { jumpscareDiv.style.display = 'none'; }, 900);
+      }
+      document.getElementById('end-subtitle').textContent = 'CAUGHT IN THE DARK';
+      document.getElementById('end-title').textContent = 'GAME OVER';
+      document.getElementById('end-desc').textContent = reason || 'The Mutated Mall Employee caught you.';
+      document.getElementById('end-time').textContent = formatTime(gameMode === 'endless' ? endlessTime : (NIGHT_DURATION - timeRemaining));
+      document.getElementById('end-items').textContent = itemsCollectedCount;
+      endScreen.classList.remove('hidden');
+      endScreen.classList.add('flex');
+    }
+
+    function triggerVictory() {
+      state = 'ended';
+      document.exitPointerLock?.();
+      viewRig.visible = false;
+      hud.classList.add('hidden');
+      crosshair.classList.add('hidden');
+      playExitUnlockSound();
+      document.getElementById('end-subtitle').textContent = 'ESCAPED ALIVE';
+      document.getElementById('end-title').textContent = 'YOU SURVIVED!';
+      document.getElementById('end-desc').textContent = `You unlocked the Emergency Exit with the ${nightKey ? nightKey.colorName : 'FINAL'} Key and escaped The Murderous Mall.`;
+      document.getElementById('end-time').textContent = formatTime(NIGHT_DURATION - timeRemaining);
+      document.getElementById('end-items').textContent = itemsCollectedCount;
+      endScreen.classList.remove('hidden');
+      endScreen.classList.add('flex');
+    }
+
+    // --- Event Listeners ---
+    document.getElementById('mode-survival-btn').addEventListener('click', () => {
+      gameMode = 'survival';
+      document.getElementById('mode-survival-btn').classList.add('border-red-500');
+      document.getElementById('mode-endless-btn').classList.remove('border-red-500');
+    });
+    document.getElementById('mode-endless-btn').addEventListener('click', () => {
+      gameMode = 'endless';
+      document.getElementById('mode-endless-btn').classList.add('border-red-500');
+      document.getElementById('mode-survival-btn').classList.remove('border-red-500');
+    });
+
+    const nightsSlider = document.getElementById('nights-slider');
+    nightsSlider.addEventListener('input', () => {
+      TOTAL_NIGHTS = parseInt(nightsSlider.value, 10) || 5;
+      document.getElementById('nights-count-label').textContent = TOTAL_NIGHTS;
+      document.getElementById('nights-word-label').textContent = TOTAL_NIGHTS === 1 ? 'Night' : 'Nights';
+      document.getElementById('survival-mode-desc').textContent = `Survive ${TOTAL_NIGHTS} escalating ${TOTAL_NIGHTS === 1 ? 'night' : 'nights'} & escape through the Emergency Exit.`;
+    });
+
+    document.querySelectorAll('.diff-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        difficulty = btn.dataset.diff;
+        document.querySelectorAll('.diff-btn').forEach((b) => b.classList.remove('border-2', 'border-amber-400'));
+        btn.classList.add('border-2', 'border-amber-400');
+      });
+    });
+
+    document.getElementById('start-btn').addEventListener('click', () => {
+      resetGame(false);
+      startPlay();
+    });
+    document.getElementById('resume-btn').addEventListener('click', () => {
+      startPlay();
+    });
+    document.getElementById('pause-restart-btn').addEventListener('click', () => {
+      resetGame(true);
+      startPlay();
+    });
+    document.getElementById('restart-btn').addEventListener('click', () => {
+      resetGame(false);
+      startPlay();
+    });
+    document.getElementById('next-night-btn').addEventListener('click', () => {
+      currentNight++;
+      resetGame(true);
+      startPlay();
+    });
+
+    document.getElementById('slot-food').addEventListener('click', () => consumeItem(0));
+    document.getElementById('slot-water').addEventListener('click', () => consumeItem(1));
+    document.getElementById('slot-battery').addEventListener('click', () => consumeItem(2));
+
+    window.addEventListener('keydown', (e) => {
+      keys[e.code] = true;
+      if (e.code === 'Escape') {
+        if (activePuzzle) {
+          closePuzzleModal();
+        } else if (state === 'playing') {
+          state = 'paused';
+          document.exitPointerLock?.();
+          viewRig.visible = false;
+          pauseScreen.classList.remove('hidden');
+          pauseScreen.classList.add('flex');
+        } else if (state === 'paused') {
+          startPlay();
+        }
+        return;
+      }
+
+      if (state !== 'playing' || activePuzzle) return;
+
+      if (e.code === 'KeyE') {
+        tryInteract();
+      } else if (e.code === 'KeyF') {
+        if (player.battery > 0) {
+          player.flashlightOn = !player.flashlightOn;
+          flashlight.visible = player.flashlightOn;
+          flLens.visible = player.flashlightOn;
+          playClickSound(player.flashlightOn);
+          makeNoise(player.pos, 18);
+          updateHUD();
+        } else {
+          showToast('Flashlight battery is empty!');
+        }
+      } else if (e.code === 'KeyC') {
+        player.crouching = !player.crouching;
+        updateHUD();
+      } else if (e.code === 'Space') {
+        const nearWin = getNearestBrokenWindow();
+        if (nearWin) {
+          // Vault through broken window into/out of storefront
+          const insideStore = Math.abs(player.pos.x) > Math.abs(nearWin.x);
+          const dir = nearWin.side * (insideStore ? -1 : 1);
+          player.pos.x = nearWin.x + dir * 2.1;
+          player.pos.z = nearWin.z;
+          playClickSound(true);
+          makeNoise(player.pos, 42);
+          showToast('Vaulted through window!');
+        } else if (player.onGround) {
+          player.velY = 6.2;
+          player.onGround = false;
+          makeNoise(player.pos, 22);
+        }
+      } else if (e.code === 'Digit1') {
+        player.selectedSlot = 0;
+        updateHotbarSelection();
+      } else if (e.code === 'Digit2') {
+        player.selectedSlot = 1;
+        updateHotbarSelection();
+      } else if (e.code === 'Digit3') {
+        player.selectedSlot = 2;
+        updateHotbarSelection();
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      keys[e.code] = false;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (state !== 'playing' || activePuzzle || document.pointerLockElement !== renderer.domElement) return;
+      player.yaw -= e.movementX * 0.0022;
+      player.pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, player.pitch - e.movementY * 0.0022));
+    });
+
+    renderer.domElement.addEventListener('mousedown', (e) => {
+      if (state !== 'playing' || activePuzzle) return;
+      if (document.pointerLockElement !== renderer.domElement) {
+        renderer.domElement.requestPointerLock?.();
+      } else if (e.button === 0) {
+        consumeItem(player.selectedSlot);
+      }
+    });
+
+    // --- Real-Time Peer-to-Peer Multiplayer Co-op (PeerJS — works on tiiny.host!) ---
+    const roomCodeInput = document.getElementById('room-code-input');
+    const joinCoopBtn = document.getElementById('join-coop-btn');
+    const coopStatusEl = document.getElementById('coop-status');
+
+    function createRemotePlayerMesh(colorHex) {
+      const group = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.36, 1.25, 10),
+        new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.55 })
+      );
+      body.position.y = 0.65;
+      const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.28, 10, 10),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 })
+      );
+      head.position.y = 1.5;
+      const light = new THREE.PointLight(0xfff5dc, 1.4, 14);
+      light.position.set(0, 1.3, -0.8);
+      light.visible = false;
+      group.add(body, head, light);
+      scene.add(group);
+      return { group, light, targetPos: new THREE.Vector3(), targetYaw: 0 };
+    }
+
+    function clearRemotePlayers() {
+      Object.values(remotePlayers).forEach((rp) => scene.remove(rp.group));
+      remotePlayers = {};
+      mpPeerStates = {};
+    }
+
+    function syncRemotePlayersFromMap(statesMap) {
+      const palette = [0x38bdf8, 0x4ade80, 0xfacc15, 0xf472b6];
+      const activeIds = new Set();
+      let count = 1; // include self
+
+      Object.entries(statesMap).forEach(([id, data]) => {
+        if (!data || id === mpUserId) return;
+        activeIds.add(id);
+        count++;
+        if (!remotePlayers[id]) {
+          const color = palette[Object.keys(remotePlayers).length % palette.length];
+          remotePlayers[id] = createRemotePlayerMesh(color);
+        }
+        const rp = remotePlayers[id];
+        rp.targetPos.set(data.x || 0, (data.y || 1.7) - 1.7, data.z || 0);
+        rp.targetYaw = data.yaw || 0;
+        rp.light.visible = !!data.flashlightOn;
+      });
+
+      Object.keys(remotePlayers).forEach((id) => {
+        if (!activeIds.has(id)) {
+          scene.remove(remotePlayers[id].group);
+          delete remotePlayers[id];
+        }
+      });
+
+      coopStatusEl.textContent = `${mpIsHost ? 'Hosting' : 'Connected to'} ${mpRoomCode} (${count}/4 players online)`;
+      coopStatusEl.className = 'text-[10px] font-mono-tech text-green-400 mt-0.5';
+    }
+
+    function getMyNetState() {
+      return {
+        x: player.pos.x, y: player.pos.y, z: player.pos.z,
+        yaw: player.yaw, floor: player.floor,
+        flashlightOn: player.flashlightOn
+      };
+    }
+
+    function setupHostListeners(peer) {
+      mpIsHost = true;
+      mpConnected = true;
+      mpUserId = peer.id;
+      mpPeerStates[mpUserId] = getMyNetState();
+      coopStatusEl.textContent = `Hosting ${mpRoomCode} (1/4 players online) — Share code!`;
+      coopStatusEl.className = 'text-[10px] font-mono-tech text-green-400 mt-0.5';
+      showToast(`Hosting co-op room: ${mpRoomCode}`);
+
+      peer.on('connection', (conn) => {
+        if (Object.keys(mpConnections).length >= 3) {
+          conn.on('open', () => {
+            conn.send({ type: 'full' });
+            conn.close();
+          });
+          return;
+        }
+        mpConnections[conn.peer] = conn;
+        conn.on('data', (msg) => {
+          if (msg && msg.type === 'state') {
+            mpPeerStates[conn.peer] = msg.state;
+            syncRemotePlayersFromMap(mpPeerStates);
+          }
+        });
+        conn.on('close', () => {
+          delete mpConnections[conn.peer];
+          delete mpPeerStates[conn.peer];
+          syncRemotePlayersFromMap(mpPeerStates);
+        });
+      });
+    }
+
+    function joinAsClient(hostId) {
+      if (mpPeer) { mpPeer.destroy(); mpPeer = null; }
+      let clientPeer;
+      try {
+        clientPeer = new Peer();
+      } catch (e) {
+        coopStatusEl.textContent = 'WebSockets blocked in Preview — works live on tiiny.host!';
+        coopStatusEl.className = 'text-[10px] font-mono-tech text-amber-400 mt-0.5';
+        return;
+      }
+      mpPeer = clientPeer;
+      mpIsHost = false;
+
+      clientPeer.on('open', (id) => {
+        mpUserId = id;
+        const conn = clientPeer.connect(hostId, { reliable: false });
+        mpHostConn = conn;
+
+        conn.on('open', () => {
+          mpConnected = true;
+          conn.send({ type: 'state', state: getMyNetState() });
+          coopStatusEl.textContent = `Connected to ${mpRoomCode} — Syncing...`;
+          coopStatusEl.className = 'text-[10px] font-mono-tech text-green-400 mt-0.5';
+          showToast(`Joined co-op room: ${mpRoomCode}`);
+        });
+
+        conn.on('data', (msg) => {
+          if (msg && msg.type === 'full') {
+            coopStatusEl.textContent = `Room ${mpRoomCode} is full (4/4). Try another code.`;
+            coopStatusEl.className = 'text-[10px] font-mono-tech text-red-400 mt-0.5';
+            mpConnected = false;
+            return;
+          }
+          if (msg && msg.type === 'snapshot') {
+            syncRemotePlayersFromMap(msg.states);
+          }
+        });
+
+        conn.on('close', () => {
+          mpConnected = false;
+          clearRemotePlayers();
+          coopStatusEl.textContent = 'Host disconnected. Try rejoining.';
+          coopStatusEl.className = 'text-[10px] font-mono-tech text-amber-400 mt-0.5';
+        });
+      });
+
+      clientPeer.on('error', () => {
+        coopStatusEl.textContent = 'Could not connect to room. Check code & retry.';
+        coopStatusEl.className = 'text-[10px] font-mono-tech text-red-400 mt-0.5';
+      });
+    }
+
+    function joinCoopRoom() {
+      const code = (roomCodeInput.value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!code || code.length < 3) {
+        coopStatusEl.textContent = 'Enter a room code (3-10 letters/numbers).';
+        coopStatusEl.className = 'text-[10px] font-mono-tech text-red-400 mt-0.5';
+        return;
+      }
+      if (typeof Peer === 'undefined') {
+        coopStatusEl.textContent = 'Multiplayer library failed to load. Check your connection.';
+        coopStatusEl.className = 'text-[10px] font-mono-tech text-amber-400 mt-0.5';
+        return;
+      }
+
+      if (mpPeer) { mpPeer.destroy(); mpPeer = null; }
+      clearRemotePlayers();
+      mpConnections = {};
+      mpHostConn = null;
+      mpConnected = false;
+      mpRoomCode = code;
+
+      const hostId = `MALLHORROR_${code}`;
+      coopStatusEl.textContent = `Connecting to room ${code}...`;
+      coopStatusEl.className = 'text-[10px] font-mono-tech text-sky-300 mt-0.5';
+
+      // Try to claim the host ID; if already taken, automatically join as a guest!
+      let hostPeer;
+      try {
+        hostPeer = new Peer(hostId);
+      } catch (e) {
+        coopStatusEl.textContent = 'WebSockets blocked in Preview — works live on tiiny.host!';
+        coopStatusEl.className = 'text-[10px] font-mono-tech text-amber-400 mt-0.5';
+        return;
+      }
+      mpPeer = hostPeer;
+
+      hostPeer.on('open', () => {
+        setupHostListeners(hostPeer);
+      });
+
+      hostPeer.on('error', (err) => {
+        if (err && err.type === 'unavailable-id') {
+          joinAsClient(hostId);
+        } else {
+          coopStatusEl.textContent = 'Connection error. Try a different code.';
+          coopStatusEl.className = 'text-[10px] font-mono-tech text-red-400 mt-0.5';
+        }
+      });
+    }
+
+    joinCoopBtn.addEventListener('click', joinCoopRoom);
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // --- Overhead Light Culling & Individual Flicker ---
+    function updateOverheadLights(dt, refPos, refFloor, lightsOn) {
+      for (let i = 0; i < overheadLights.length; i++) {
+        const ol = overheadLights[i];
+        if (!lightsOn) {
+          ol.light.visible = false;
+          ol.mat.color.setHex(0x111827);
+          continue;
+        }
+        ol.timer -= dt;
+        if (ol.timer <= 0) {
+          ol.off = !ol.off;
+          ol.timer = ol.off ? (0.08 + Math.random() * 0.35) : (0.6 + Math.random() * 4.8);
+          ol.mat.color.setHex(ol.off ? 0x1f2937 : 0xdbeafe);
+        }
+        const dist = Math.hypot(ol.x - refPos.x, ol.z - refPos.z);
+        ol.light.visible = !ol.off && ol.floor === refFloor && dist < 34;
+        if (ol.light.visible) {
+          ol.light.intensity = ol.baseIntensity;
+        }
+      }
+    }
+
+    // --- Main Animation Loop ---
+    const clock = new THREE.Clock();
+    let hudTimer = 0;
+    let lastExhausted = false;
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, clock.getDelta());
+      const now = performance.now() / 1000;
+
+      // Animate doors smoothly
+      for (let i = 0; i < doors.length; i++) {
+        const dr = doors[i];
+        dr.pivot.rotation.y += (dr.targetAngle - dr.pivot.rotation.y) * Math.min(1, dt * 8);
+      }
+
+      // Bob loot items
+      for (let i = 0; i < lootItems.length; i++) {
+        const it = lootItems[i];
+        if (!it.collected) {
+          it.mesh.position.y = it.baseY + Math.sin(now * 2.5 + it.bobOffset) * 0.06;
+          it.mesh.rotation.y += dt * 0.9;
+        }
+      }
+
+      // Bob & sparkle nightly key
+      if (nightKey && !nightKey.collected) {
+        nightKey.mesh.position.y = nightKey.baseY + Math.sin(now * 3.0) * 0.1;
+        nightKey.mesh.rotation.y += dt * 1.4;
+        if (nightKey.sparkles) {
+          nightKey.sparkles.forEach((sp) => {
+            sp.angle += sp.speed * dt;
+            sp.mesh.position.set(
+              Math.cos(sp.angle) * 0.42,
+              Math.sin(now * 3.2 + sp.phase) * 0.25,
+              Math.sin(sp.angle) * 0.42
+            );
+            const s = 0.7 + 0.55 * Math.sin(now * 6 + sp.phase);
+            sp.mesh.scale.setScalar(s);
+          });
+        }
+      }
+
+      if (state === 'start') {
+        titleCamAngle += dt * 0.16;
+        camera.position.set(Math.sin(titleCamAngle) * 18, titleFloor * FLOOR_HEIGHT + 4.5, Math.cos(titleCamAngle) * 28);
+        camera.lookAt(0, titleFloor * FLOOR_HEIGHT + 2.5, 0);
+        hemiLight.intensity = 0.36;
+        scene.fog.density = 0.022;
+        updateOverheadLights(dt, camera.position, titleFloor, true);
+        renderer.render(scene, camera);
+        return;
+      }
+
+      if (state === 'playing' && !activePuzzle) {
+        // Day / Night cycle
+        if (gameMode === 'survival') {
+          timeRemaining -= dt;
+          if (timeRemaining <= 0) {
+            if (isDayTime) {
+              isDayTime = false;
+              timeRemaining = NIGHT_DURATION;
+              showToast(`NIGHT ${currentNight} BEGINS — STAY QUIET!`);
+            } else {
+              if (currentNight >= TOTAL_NIGHTS) {
+                if (!exitUnlocked) {
+                  setExitDoorVisual(true);
+                  playExitUnlockSound();
+                  showToast('EMERGENCY EXIT UNLOCKED! Grab the final key and escape!');
+                }
+                timeRemaining = 0;
+              } else {
+                state = 'intermission';
+                document.exitPointerLock?.();
+                viewRig.visible = false;
+                hud.classList.add('hidden');
+                crosshair.classList.add('hidden');
+                document.getElementById('intermission-title').textContent = `NIGHT ${currentNight} SURVIVED`;
+                document.getElementById('inter-health').textContent = `${Math.round(player.health)}%`;
+                document.getElementById('inter-items').textContent = itemsCollectedCount;
+                intermissionScreen.classList.remove('hidden');
+                intermissionScreen.classList.add('flex');
+                return;
+              }
+            }
+          }
+        } else {
+          endlessTime += dt;
+          if (endlessTime > bestEndlessTime) bestEndlessTime = endlessTime;
+        }
+
+        // Lighting mood
+        hemiLight.intensity = isDayTime ? 0.95 : 0.45;
+        ambientLight.intensity = isDayTime ? 0.6 : 0.25;
+        scene.fog.density = isDayTime ? 0.012 : 0.024;
+        renderer.toneMappingExposure = isDayTime ? 1.25 : 1.1;
+        updateOverheadLights(dt, player.pos, player.floor, isDayTime);
+
+        // Player Movement
+        const fwd = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
+        const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+        const move = new THREE.Vector3();
+        if (keys['KeyW']) move.add(fwd);
+        if (keys['KeyS']) move.sub(fwd);
+        if (keys['KeyD']) move.add(right);
+        if (keys['KeyA']) move.sub(right);
+        const moving = move.lengthSq() > 0;
+        if (moving) move.normalize();
+
+        const wantsSprint = moving && !player.crouching && (keys['ShiftLeft'] || keys['ShiftRight']);
+        const isSprinting = wantsSprint && player.stamina > 0 && !lastExhausted;
+        if (isSprinting) {
+          player.stamina = Math.max(0, player.stamina - 16.67 * dt); // 6-second full sprint
+          if (player.stamina <= 0) lastExhausted = true;
+        } else {
+          player.stamina = Math.min(100, player.stamina + 11 * dt);
+          if (player.stamina >= 18) lastExhausted = false;
+        }
+
+        const speed = player.crouching ? player.crouchSpeed : (isSprinting ? player.sprintSpeed : player.walkSpeed);
+        const nextPos = player.pos.clone();
+        nextPos.x += move.x * speed * dt;
+        if (!checkCollision(nextPos, player.radius, player.floor, true)) player.pos.x = nextPos.x;
+        nextPos.x = player.pos.x;
+        nextPos.z += move.z * speed * dt;
+        if (!checkCollision(nextPos, player.radius, player.floor, true)) player.pos.z = nextPos.z;
+        resolveStuck(player.pos, player.radius, player.floor, true);
+
+        // Footsteps & noise
+        if (moving && player.onGround) {
+          player.bobTimer += dt * (isSprinting ? 14 : 9);
+          if (now - lastFootstep > (isSprinting ? 0.32 : 0.5)) {
+            lastFootstep = now;
+            playFootstep(isSprinting);
+            if (!player.crouching) makeNoise(player.pos, isSprinting ? 34 : 16);
+          }
+        }
+
+        // Smooth crouch height & Jump
+        const targetH = player.crouching ? player.crouchHeight : player.height;
+        player.currentHeight += (targetH - player.currentHeight) * Math.min(1, dt * 12);
+        if (!player.onGround) {
+          player.velY -= 16 * dt;
+          player.jumpOffset += player.velY * dt;
+          if (player.jumpOffset <= 0) {
+            player.jumpOffset = 0;
+            player.velY = 0;
+            player.onGround = true;
+          }
+        }
+
+        // Walkable Escalator Ramps
+        let onRamp = false;
+        for (let i = 0; i < escalatorRamps.length; i++) {
+          const r = escalatorRamps[i];
+          if (Math.abs(player.pos.x - r.x) < r.halfW && player.pos.z >= r.zStart && player.pos.z <= r.zEnd) {
+            const t = (player.pos.z - r.zStart) / (r.zEnd - r.zStart);
+            const yRamp = r.floor * FLOOR_HEIGHT + t * FLOOR_HEIGHT;
+            if (Math.abs(player.pos.y - (yRamp + player.currentHeight)) < 3.6) {
+              player.pos.y = yRamp + player.currentHeight + player.jumpOffset;
+              player.floor = t > 0.5 ? r.targetFloor : r.floor;
+              onRamp = true;
+              break;
+            }
+          }
+        }
+        if (!onRamp) {
+          player.pos.y = player.floor * FLOOR_HEIGHT + player.currentHeight + player.jumpOffset;
+        }
+
+        // Camera & view rig
+        camera.position.copy(player.pos);
+        // Camera & view rig (explicitly reset Z roll to prevent upside-down camera after title screen)
+        camera.position.copy(player.pos);
+        camera.position.y += moving && player.onGround ? Math.sin(player.bobTimer) * 0.055 : 0;
+        camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+        if (pickupAnimTimer > 0) {
+          pickupAnimTimer -= dt;
+          viewRig.position.y = -Math.sin(pickupAnimTimer * Math.PI * 3) * 0.08;
+        } else {
+          viewRig.position.y = 0;
+        }
+
+        // Hunger & Thirst Drain (25 dmg / 3s when hunger 0, 15 dmg / 3s when thirst 0)
+        const drainMult = isSprinting ? 1.55 : 1.0;
+        player.hunger = Math.max(0, player.hunger - 0.85 * drainMult * dt);
+        player.thirst = Math.max(0, player.thirst - 1.15 * drainMult * dt);
+        if (player.hunger <= 0) {
+          hungerDamageTimer += dt;
+          if (hungerDamageTimer >= 3.0) {
+            hungerDamageTimer = 0;
+            player.health = Math.max(0, player.health - 25);
+            showToast('Starving! -25 Health');
+          }
+        } else {
+          hungerDamageTimer = 0;
+        }
+        if (player.thirst <= 0) {
+          thirstDamageTimer += dt;
+          if (thirstDamageTimer >= 3.0) {
+            thirstDamageTimer = 0;
+            player.health = Math.max(0, player.health - 15);
+            showToast('Dehydrated! -15 Health');
+          }
+        } else {
+          thirstDamageTimer = 0;
+        }
+
+        // Flashlight battery drain
+        if (player.flashlightOn) {
+          player.battery = Math.max(0, player.battery - 1.8 * dt);
+          if (player.battery <= 0) {
+            player.flashlightOn = false;
+            flashlight.visible = false;
+            flLens.visible = false;
+            showToast('Flashlight battery died!');
+          }
+        }
+
+        // Mutated Mall Employee AI (Night only)
+        if (!isDayTime) {
+          serpentGroup.visible = true;
+          chaserGlow.visible = true;
+          const diffCfg = DIFFICULTY_SPEEDS[difficulty] || DIFFICULTY_SPEEDS.medium;
+          const monsterFloor = Math.round(serpentGroup.position.y / FLOOR_HEIGHT);
+          const distToPlayer = Math.hypot(player.pos.x - serpentGroup.position.x, player.pos.z - serpentGroup.position.z);
+
+          // Weak short-range forward vision
+          const toPlayer = new THREE.Vector3(player.pos.x - serpentGroup.position.x, 0, player.pos.z - serpentGroup.position.z);
+          const forwardVec = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(0, 1, 0), serpentGroup.rotation.y);
+          const visionRange = player.flashlightOn ? 14 : 9.5;
+          if (monsterFloor === player.floor && distToPlayer < visionRange && forwardVec.dot(toPlayer.clone().normalize()) > 0.45) {
+            lastHeardPos = player.pos.clone();
+            investigateTimer = 6.5;
+          }
+
+          let target = lastHeardPos && investigateTimer > 0 ? lastHeardPos : serpentTarget;
+          if (investigateTimer > 0) {
+            investigateTimer -= dt;
+          } else {
+            patrolTimer -= dt;
+            if (patrolTimer <= 0) {
+              patrolTimer = 4.5 + Math.random() * 3.5;
+              serpentTarget.set((Math.random() - 0.5) * 55, player.floor * FLOOR_HEIGHT, (Math.random() - 0.5) * 180);
+            }
+            target = serpentTarget;
+          }
+
+          const dir = new THREE.Vector3(target.x - serpentGroup.position.x, 0, target.z - serpentGroup.position.z);
+          const moveSpeed = (investigateTimer > 0 ? 5.6 : 3.4) * diffCfg.speedMult;
+          if (dir.length() > 0.8) {
+            dir.normalize();
+            // Obstacle avoidance feelers
+            const cPos = serpentGroup.position.clone();
+            const testFwd = cPos.clone().addScaledVector(dir, 1.4);
+            if (checkCollision(testFwd, 0.85, monsterFloor, false)) {
+              const leftDir = new THREE.Vector3(-dir.z, 0, dir.x);
+              const rightDir = new THREE.Vector3(dir.z, 0, -dir.x);
+              if (!checkCollision(cPos.clone().addScaledVector(leftDir, 1.5), 0.85, monsterFloor, false)) {
+                dir.copy(leftDir);
+              } else {
+                dir.copy(rightDir);
+              }
+            }
+            serpentGroup.position.x += dir.x * moveSpeed * dt;
+            serpentGroup.position.z += dir.z * moveSpeed * dt;
+            serpentGroup.position.y = player.floor * FLOOR_HEIGHT;
+            resolveStuck(serpentGroup.position, 0.85, player.floor, false);
+            serpentGroup.rotation.y = Math.atan2(dir.x, dir.z);
+
+            // Clean running animation
+            const stride = Math.sin(now * (investigateTimer > 0 ? 11 : 6.5));
+            leftLeg.rotation.x = stride * 0.55;
+            rightLeg.rotation.x = -stride * 0.55;
+            leftArm.rotation.x = -0.55 - stride * 0.45;
+            rightArm.rotation.x = -0.55 + stride * 0.45;
+          }
+          chaserGlow.position.set(serpentGroup.position.x, serpentGroup.position.y + 4.4, serpentGroup.position.z);
+
+          // Heartbeat & danger pulse
+          if (distToPlayer < 22) {
+            const fear = Math.max(0, 1 - distToPlayer / 22);
+            dangerPulse.style.boxShadow = `inset 0 0 120px rgba(220, 38, 38, ${fear * 0.65})`;
+            if (now - lastHeartbeat > (0.95 - fear * 0.55)) {
+              lastHeartbeat = now;
+              playHeartbeat(fear);
+            }
+          } else {
+            dangerPulse.style.boxShadow = 'inset 0 0 120px rgba(220, 38, 38, 0)';
+          }
+
+          // Contact damage
+          if (hitCooldown > 0) hitCooldown -= dt;
+          if (monsterFloor === player.floor && distToPlayer < 3.4 && hitCooldown <= 0) {
+            hitCooldown = 1.6;
+            player.health = Math.max(0, player.health - 34);
+            leftArm.rotation.x = -1.6;
+            rightArm.rotation.x = -1.6;
+            dangerPulse.style.boxShadow = 'inset 0 0 180px rgba(220, 38, 38, 0.95)';
+            const knock = player.pos.clone().sub(serpentGroup.position).normalize();
+            player.pos.x += knock.x * 2.2;
+            player.pos.z += knock.z * 2.2;
+            showToast('HIT BY THE MUTATED EMPLOYEE! -34 HP');
+            updateHUD();
+          }
+        } else {
+          serpentGroup.visible = false;
+          chaserGlow.visible = false;
+          dangerPulse.style.boxShadow = 'inset 0 0 120px rgba(220, 38, 38, 0)';
+        }
+
+        if (player.health <= 0) {
+          triggerGameOver();
+          return;
+        }
+
+        // Interaction Prompt
+        const nearKey = getNearestKey();
+        const nearest = getNearestLoot();
+        const nearPz = getNearestPuzzle();
+        const nearVent = getNearestVent();
+        const nearDr = getNearestDoor();
+        const nearEl = getNearestElevator();
+        const nearSec = getNearestSecretDoor();
+        const nearWin = getNearestBrokenWindow();
+
+        if (nearKey) {
+          interactText.textContent = `Pick up ${nearKey.colorName} KEY`;
+          interactPrompt.classList.remove('hidden');
+          interactPrompt.classList.add('flex');
+        } else if (exitUnlocked && player.floor === 0 && player.pos.distanceTo(exitDoor.pos) < 4.5) {
+          interactText.textContent = 'Escape Through Emergency Exit';
+          interactPrompt.classList.remove('hidden');
+          interactPrompt.classList.add('flex');
+        } else if (nearPz) {
+          interactText.textContent = 'Bypass Breaker Box (-25s)';
+          interactPrompt.classList.remove('hidden');
+          interactPrompt.classList.add('flex');
+        } else if (nearVent && !nearVent.unlocked) {
+          interactText.textContent = 'Unlock Vent (Match 4 Lines)';
+          interactPrompt.classList.remove('hidden');
+          interactPrompt.classList.add('flex');
+        } else if (nearWin) {
+          interactText.textContent = 'Vault Window (SPACE)';
+          interactPrompt.classList.remove('hidden');
+          interactPrompt.classList.add('flex');
+        } else if (nearDr) {
+          interactText.textContent = nearDr.open ? 'Close Door' : 'Open Door';
+          interactPrompt.classList.remove('hidden');
+          interactPrompt.classList.add('flex');
+        } else if (nearEl) {
+          interactText.textContent = 'Use Elevator';
+          interactPrompt.classList.remove('hidden');
+          interactPrompt.classList.add('flex');
+        } else if (nearSec) {
+          interactText.textContent = nearSec.label;
+          interactPrompt.classList.remove('hidden');
+          interactPrompt.classList.add('flex');
+        } else if (nearest) {
+          interactText.textContent = `Collect ${nearest.label}`;
+          interactPrompt.classList.remove('hidden');
+          interactPrompt.classList.add('flex');
+        } else {
+          interactPrompt.classList.add('hidden');
+          interactPrompt.classList.remove('flex');
+        }
+
+        // Throttled HUD updates (~10fps)
+        hudTimer += dt;
+        if (hudTimer >= 0.1) {
+          hudTimer = 0;
+          updateHUD();
+        }
+        // Multiplayer position broadcast (~10fps) & smooth remote player interpolation
+        if (mpConnected) {
+          mpBroadcastTimer += dt;
+          if (mpBroadcastTimer >= 0.1) {
+            mpBroadcastTimer = 0;
+            const myState = getMyNetState();
+            if (mpIsHost) {
+              mpPeerStates[mpUserId] = myState;
+              const packet = { type: 'snapshot', states: mpPeerStates };
+              Object.values(mpConnections).forEach((conn) => {
+                if (conn.open) conn.send(packet);
+              });
+            } else if (mpHostConn && mpHostConn.open) {
+              mpHostConn.send({ type: 'state', state: myState });
+            }
+          }
+          Object.values(remotePlayers).forEach((rp) => {
+            rp.group.position.lerp(rp.targetPos, Math.min(1, dt * 10));
+            rp.group.rotation.y = rp.targetYaw;
+          });
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    window.onload = function () {
+      buildMall();
+      updateHotbarSelection();
+      animate();
+    };
+  </script>
+</body>
+</html>
