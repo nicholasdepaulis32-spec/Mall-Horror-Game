@@ -298,10 +298,14 @@
       </p>
 
       <!-- Game Mode Selector -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-2xl">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full max-w-2xl">
         <button id="mode-survival-btn" class="mode-btn p-2.5 rounded-lg border-2 border-red-500 bg-transparent text-left transition cursor-pointer">
           <div class="font-display text-xs text-white tracking-widest uppercase">Survival Mode</div>
-          <div id="survival-mode-desc" class="text-[10px] text-gray-300 mt-0.5">Survive 5 escalating nights & escape through the Emergency Exit.</div>
+          <div id="survival-mode-desc" class="text-[10px] text-gray-300 mt-0.5">Survive 5 escalating nights &amp; escape through the Emergency Exit.</div>
+        </button>
+        <button id="mode-keys-btn" class="mode-btn p-2.5 rounded-lg border-2 border-white/15 bg-transparent hover:border-white/35 text-left transition cursor-pointer">
+          <div class="font-display text-xs text-amber-300 tracking-widest uppercase">Key Puzzle Mode</div>
+          <div id="keys-mode-desc" class="text-[10px] text-gray-300 mt-0.5">Survive 5 nights &amp; find each night's glowing color key to unlock the exit.</div>
         </button>
         <button id="mode-endless-btn" class="mode-btn p-2.5 rounded-lg border-2 border-white/15 bg-transparent hover:border-white/35 text-left transition cursor-pointer">
           <div class="font-display text-xs text-white tracking-widest uppercase">Endless Mode</div>
@@ -472,7 +476,7 @@
     };
 
     let difficulty = 'medium';
-    let gameMode = 'survival'; // 'survival' | 'endless'
+    let gameMode = 'survival'; // 'survival' | 'keys' | 'endless'
     let currentNight = 1;
     let exitUnlocked = false;
     let exitDoor = null;
@@ -1989,7 +1993,7 @@
       if (nightKey && nightKey.mesh) scene.remove(nightKey.mesh);
       nightKey = null;
       hasCurrentKey = false;
-      if (gameMode !== 'survival' || lootSpots.length === 0) return;
+      if (gameMode !== 'keys' || lootSpots.length === 0) return;
 
       const colorSpec = KEY_COLORS[(currentNight - 1) % KEY_COLORS.length];
       const sp = lootSpots[Math.floor(Math.random() * lootSpots.length)];
@@ -2118,9 +2122,9 @@
       } else {
         criticalWarning.classList.add('hidden');
       }
-
-      if (gameMode === 'survival') {
-        modeLabel.textContent = isDayTime ? `DAY ${currentNight} / ${TOTAL_NIGHTS}` : `NIGHT ${currentNight} / ${TOTAL_NIGHTS}`;
+      if (gameMode === 'survival' || gameMode === 'keys') {
+        const modePrefix = gameMode === 'keys' ? 'KEY PUZZLE • ' : '';
+        modeLabel.textContent = `${modePrefix}${isDayTime ? `DAY ${currentNight} / ${TOTAL_NIGHTS}` : `NIGHT ${currentNight} / ${TOTAL_NIGHTS}`}`;
         modeLabel.className = isDayTime
           ? 'font-display text-[11px] md:text-xs text-amber-300 font-bold tracking-widest uppercase'
           : 'font-display text-[11px] md:text-xs text-red-400 font-bold tracking-widest uppercase';
@@ -2130,7 +2134,7 @@
         const keyStatusEl = document.getElementById('key-status');
         const keyDotEl = document.getElementById('key-dot');
         const keyTextEl = document.getElementById('key-status-text');
-        if (nightKey) {
+        if (gameMode === 'keys' && nightKey) {
           keyStatusEl.classList.remove('hidden');
           keyDotEl.style.backgroundColor = nightKey.colorCss;
           keyTextEl.textContent = hasCurrentKey
@@ -2153,7 +2157,7 @@
     function makeNoise(pos, radius) {
       if (isDayTime || state !== 'playing') return;
       const dist = pos.distanceTo(serpentGroup.position);
-      const isFrenzy = gameMode === 'survival' && !isDayTime && timeRemaining <= 15;
+      const isFrenzy = (gameMode === 'survival' || gameMode === 'keys') && !isDayTime && timeRemaining <= 15;
       if (dist <= radius || isFrenzy) {
         lastHeardPos = pos.clone();
         investigateTimer = 6.5;
@@ -2346,7 +2350,7 @@
               if (matched.size === pairCount) {
                 target.solved = true;
                 if (target.light) target.light.color.setHex(0x22c55e);
-                if (!isDayTime && gameMode === 'survival') {
+                if (!isDayTime && (gameMode === 'survival' || gameMode === 'keys')) {
                   timeRemaining = Math.max(0, timeRemaining - target.reward);
                 }
                 showToast(`Breaker bypassed! -${target.reward}s`);
@@ -2409,7 +2413,7 @@
 
       // 3. Check Emergency Exit
       if (exitUnlocked && player.floor === 0 && player.pos.distanceTo(exitDoor.pos) < 4.5) {
-        if (gameMode === 'survival' && currentNight === TOTAL_NIGHTS && !hasCurrentKey) {
+        if (gameMode === 'keys' && currentNight === TOTAL_NIGHTS && !hasCurrentKey) {
           showToast(`Find the ${nightKey ? nightKey.colorName : 'FINAL'} KEY to unlock the exit!`);
           return;
         }
@@ -2601,7 +2605,9 @@
       playExitUnlockSound();
       document.getElementById('end-subtitle').textContent = 'ESCAPED ALIVE';
       document.getElementById('end-title').textContent = 'YOU SURVIVED!';
-      document.getElementById('end-desc').textContent = `You unlocked the Emergency Exit with the ${nightKey ? nightKey.colorName : 'FINAL'} Key and escaped The Murderous Mall.`;
+      document.getElementById('end-desc').textContent = gameMode === 'keys'
+        ? `You unlocked the Emergency Exit with the ${nightKey ? nightKey.colorName : 'FINAL'} Key and escaped The Murderous Mall.`
+        : `You survived all ${TOTAL_NIGHTS} ${TOTAL_NIGHTS === 1 ? 'night' : 'nights'} and escaped The Murderous Mall.`;
       document.getElementById('end-time').textContent = formatTime(NIGHT_DURATION - timeRemaining);
       document.getElementById('end-items').textContent = itemsCollectedCount;
       endScreen.classList.remove('hidden');
@@ -2609,121 +2615,39 @@
     }
 
     // --- Event Listeners ---
-    document.getElementById('mode-survival-btn').addEventListener('click', () => {
-      gameMode = 'survival';
-      document.getElementById('mode-survival-btn').classList.add('border-red-500');
-      document.getElementById('mode-endless-btn').classList.remove('border-red-500');
-    });
-    document.getElementById('mode-endless-btn').addEventListener('click', () => {
-      gameMode = 'endless';
-      document.getElementById('mode-endless-btn').classList.add('border-red-500');
-      document.getElementById('mode-survival-btn').classList.remove('border-red-500');
-    });
+    function setGameModeUI(mode) {
+      gameMode = mode;
+      const modeBtns = {
+        survival: document.getElementById('mode-survival-btn'),
+        keys: document.getElementById('mode-keys-btn'),
+        endless: document.getElementById('mode-endless-btn')
+      };
+      Object.entries(modeBtns).forEach(([key, btn]) => {
+        if (!btn) return;
+        if (key === mode) {
+          btn.classList.add('border-red-500');
+          btn.classList.remove('border-white/15');
+        } else {
+          btn.classList.remove('border-red-500');
+          btn.classList.add('border-white/15');
+        }
+      });
+    }
+    document.getElementById('mode-survival-btn').addEventListener('click', () => setGameModeUI('survival'));
+    document.getElementById('mode-keys-btn').addEventListener('click', () => setGameModeUI('keys'));
+    document.getElementById('mode-endless-btn').addEventListener('click', () => setGameModeUI('endless'));
 
     const nightsSlider = document.getElementById('nights-slider');
     nightsSlider.addEventListener('input', () => {
       TOTAL_NIGHTS = parseInt(nightsSlider.value, 10) || 5;
       document.getElementById('nights-count-label').textContent = TOTAL_NIGHTS;
-      document.getElementById('nights-word-label').textContent = TOTAL_NIGHTS === 1 ? 'Night' : 'Nights';
-      document.getElementById('survival-mode-desc').textContent = `Survive ${TOTAL_NIGHTS} escalating ${TOTAL_NIGHTS === 1 ? 'night' : 'nights'} & escape through the Emergency Exit.`;
-    });
-
-    document.querySelectorAll('.diff-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        difficulty = btn.dataset.diff;
-        document.querySelectorAll('.diff-btn').forEach((b) => b.classList.remove('border-2', 'border-amber-400'));
-        btn.classList.add('border-2', 'border-amber-400');
-      });
-    });
-
-    document.getElementById('start-btn').addEventListener('click', () => {
-      resetGame(false);
-      startPlay();
-    });
-    document.getElementById('resume-btn').addEventListener('click', () => {
-      startPlay();
-    });
-    document.getElementById('pause-restart-btn').addEventListener('click', () => {
-      resetGame(true);
-      startPlay();
-    });
-    document.getElementById('restart-btn').addEventListener('click', () => {
-      resetGame(false);
-      startPlay();
-    });
-    document.getElementById('next-night-btn').addEventListener('click', () => {
-      currentNight++;
-      resetGame(true);
-      startPlay();
-    });
-
-    document.getElementById('slot-food').addEventListener('click', () => consumeItem(0));
-    document.getElementById('slot-water').addEventListener('click', () => consumeItem(1));
-    document.getElementById('slot-battery').addEventListener('click', () => consumeItem(2));
-
-    window.addEventListener('keydown', (e) => {
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
-        e.preventDefault();
-      }
-      keys[e.code] = true;
-      if (e.code === 'Escape') {
-        if (activePuzzle) {
-          closePuzzleModal();
-        } else if (state === 'playing') {
-          state = 'paused';
-          document.exitPointerLock?.();
-          viewRig.visible = false;
-          pauseScreen.classList.remove('hidden');
-          pauseScreen.classList.add('flex');
-        } else if (state === 'paused') {
-          startPlay();
-        }
-        return;
-      }
-
-      if (state !== 'playing' || activePuzzle) return;
-
-      if (e.code === 'KeyE') {
-        tryInteract();
-      } else if (e.code === 'KeyF') {
-        if (player.battery > 0) {
-          player.flashlightOn = !player.flashlightOn;
-          flashlight.visible = player.flashlightOn;
-          flLens.visible = player.flashlightOn;
-          playClickSound(player.flashlightOn);
-          makeNoise(player.pos, 18);
-          updateHUD();
-        } else {
-          showToast('Flashlight battery is empty!');
-        }
-      } else if (e.code === 'KeyC') {
-        player.crouching = !player.crouching;
-        updateHUD();
-      } else if (e.code === 'Space') {
-        const nearWin = getNearestBrokenWindow();
-        if (nearWin) {
-          // Vault through broken window into/out of storefront
-          const insideStore = Math.abs(player.pos.x) > Math.abs(nearWin.x);
-          const dir = nearWin.side * (insideStore ? -1 : 1);
-          player.pos.x = nearWin.x + dir * 2.1;
-          player.pos.z = nearWin.z;
-          playClickSound(true);
-          makeNoise(player.pos, 42);
-          showToast('Vaulted through window!');
-        } else if (player.onGround) {
-          player.velY = 6.2;
-          player.onGround = false;
-          makeNoise(player.pos, 22);
-        }
-      } else if (e.code === 'Digit1') {
-        player.selectedSlot = 0;
-        updateHotbarSelection();
-      } else if (e.code === 'Digit2') {
-        player.selectedSlot = 1;
-        updateHotbarSelection();
-      } else if (e.code === 'Digit3') {
-        player.selectedSlot = 2;
-        updateHotbarSelection();
+      const nightWord = TOTAL_NIGHTS === 1 ? 'Night' : 'Nights';
+      const nightWordLower = TOTAL_NIGHTS === 1 ? 'night' : 'nights';
+      document.getElementById('nights-word-label').textContent = nightWord;
+      document.getElementById('survival-mode-desc').textContent = `Survive ${TOTAL_NIGHTS} escalating ${nightWordLower} & escape through the Emergency Exit.`;
+      const keysDesc = document.getElementById('keys-mode-desc');
+      if (keysDesc) {
+        keysDesc.textContent = `Survive ${TOTAL_NIGHTS} ${nightWordLower} & find each night's glowing color key to unlock the exit.`;
       }
     });
 
@@ -3047,7 +2971,7 @@
 
       if (state === 'playing' && !activePuzzle) {
         // Day / Night cycle
-        if (gameMode === 'survival') {
+        if (gameMode === 'survival' || gameMode === 'keys') {
           timeRemaining -= dt;
           if (timeRemaining <= 0) {
             if (isDayTime) {
@@ -3059,7 +2983,9 @@
                 if (!exitUnlocked) {
                   setExitDoorVisual(true);
                   playExitUnlockSound();
-                  showToast('EMERGENCY EXIT UNLOCKED! Grab the final key and escape!');
+                  showToast(gameMode === 'keys'
+                    ? 'EMERGENCY EXIT UNLOCKED! Grab the final key and escape!'
+                    : 'EMERGENCY EXIT UNLOCKED! Escape now!');
                 }
                 timeRemaining = 0;
               } else {
